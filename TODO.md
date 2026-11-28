@@ -1,5 +1,9 @@
 # TODO
 
+- move threshold adjustment to output filter so it can be per model?
+  - keep disabled as long as video / anim setting is disabled (default)
+  - add math methods as option to tlt transform so its not only relative offset
+
 - reusable function to handle "file(s)" thing and correctly show either plural or singular
 
 - supported models doc should probably show tag amount and link to them or something, also have vibe have some description and note field(s) or such to be able to give more info on a model or family
