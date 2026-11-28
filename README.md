@@ -3,7 +3,7 @@
 > [!IMPORTANT]
 > **Work in Progress**: HyVis is functional and ready to use, but is still in pre-1.0 development. Minor breaking changes to configuration settings or CLI options may occur prior to v1.0 without automated migration paths.
 
-HyVis is a vibecoded local autotagger for your [Hydrus client](https://hydrusnetwork.github.io/hydrus/) with a CLI and optional desktop GUI . It tags your media using AI tagging models and gives you plenty of options to filter the output.
+HyVis is a vibecoded local autotagger for your [Hydrus client](https://hydrusnetwork.github.io/hydrus/) with a CLI and optional desktop GUI. It tags your media using AI tagging models and gives you plenty of options to filter the output.
 
 HyVis reads files directly from your disk using paths retrieved from Hydrus, so it must run on the same machine (or have direct storage access) as your Hydrus client (files stored on a NAS or network share haven't been tested).
 
@@ -25,12 +25,12 @@ HyVis reads files directly from your disk using paths retrieved from Hydrus, so 
 
 ## Some Key Features
 
-- **Desktop GUI (**`hyvis-gui`**)**: PySide6 (Qt) based UI for creating/editing HyVis TOML configuration files - with live Hydrus service sync and real-time validation; Should be a decent UX boost over editing TOMLs directly
+- **Desktop GUI (**`hyvis-gui`**)**: Qt based UI to hopefully make the creation/editing of HyVis TOML config files more comfortable
 - **File Fetching**: Fetch files from Hydrus using [open pages](CONFIGURATION.md#hydruspage_queries) (practically WYSIWYG), [tag search queries](CONFIGURATION.md#hydrustag_queries), or by supplying `--extra-hash-file` (for [wd-e621-hydrus-tagger](https://github.com/Garbevoir/wd-e621-hydrus-tagger) compatibility)
-- **Client Previews**: [Preview](CONFIGURATION.md#hydruspreview) files that are about to be processed (or were rejected) in Hydrus before tagging begins.
+- **Client Previews**: [Preview](CONFIGURATION.md#hydruspreview) files that are about to be processed (or were rejected) in Hydrus before tagging begins
 - **Multi-Model Support**: Run [multiple models](CONFIGURATION.md#inferencemodels) sequentially with global or per-model filter overrides
 - **Video / Animation Support**: Opt-in [frame sampling and max-score merging](CONFIGURATION.md#video) for videos (`MP4`, `WebM`, `MKV`, etc.) and multi-frame animated images (`GIF`, `APNG`, `WebP`, `AVIF`, `JXL`, etc.) using PyAV / FFmpeg.
-  - Note that HyVis doesn't currently support any tagging model that is capable of understanding temporal content / natively handling video input. Frame extraction is thus more of a workaround to use static image taggers for video tagging.
+  - Note that HyVis doesn't currently support any tagging model that is capable of understanding temporal content / natively handling video input. Frame extraction is thus more of a workaround to use static image taggers for video tagging
 - **Output Filtering**: Comprehensive settings for confidence thresholds, namespace prefix mappings, replacements, subset limits, and category filtering
 
 ### Showcase
