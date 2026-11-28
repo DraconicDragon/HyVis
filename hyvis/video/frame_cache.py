@@ -203,6 +203,12 @@ class FrameDiskCache:
         data: dict[str, Any] = json.loads((f_dir / _MANIFEST_NAME).read_text(encoding="utf-8"))
         if not self._manifest_matches(data, prep_hash):
             raise ValueError(f"Frame cache mismatch for {file_hash[:8]}")
+        logger.debug(
+            "Loading %d cached %s frame(s) from disk for %s",
+            len(data["frames"]),
+            self.image_format,
+            file_hash[:8],
+        )
 
         for entry in data["frames"]:
             frame_path = f_dir / str(entry["file"])
@@ -268,6 +274,12 @@ class FrameDiskCache:
                     encoding="utf-8",
                 )
                 completed = True
+                logger.debug(
+                    "Saved %d %s frame(s) to disk cache for %s",
+                    len(manifest_entries),
+                    self.image_format,
+                    file_hash[:8],
+                )
         finally:
             if not completed:
                 shutil.rmtree(f_dir, ignore_errors=True)

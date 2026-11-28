@@ -9,6 +9,7 @@ import logging
 import shlex
 import signal
 import sys
+import time
 from pathlib import Path
 from typing import Any, Literal
 
@@ -675,6 +676,8 @@ async def main() -> int:
             else:
                 files_to_resolve_online.append(fi)
 
+        db_path_hits = len(file_infos) - len(files_to_resolve_online)
+        t_paths0 = time.perf_counter()
         if files_to_resolve_online:
             try:
                 hydrus.resolve_paths(
@@ -695,6 +698,13 @@ async def main() -> int:
                 print(_c(f"\nERROR: Hydrus connection lost during path resolution: {exc}", RED), file=sys.stderr)
                 logger.error("Hydrus connection lost during path resolution: %s", exc)
                 return 1
+        logger.debug(
+            "Path resolution: %d total (%d from local DB cache, %d online in %.1f ms)",
+            len(file_infos),
+            db_path_hits,
+            len(files_to_resolve_online),
+            (time.perf_counter() - t_paths0) * 1000.0,
+        )
 
     # endregion
 
@@ -854,6 +864,28 @@ async def main() -> int:
         effective_force,
         is_resume,
         actionable_count,
+    )
+    logger.info(
+        "Effective settings | db=%s | cache_db=%s (cache_raw=%s, min_score=%.4f) | "
+        "global_filter=(tlt=%s, offset=%.2f, default_thresh=%.2f, categories=%s) | "
+        "video=(enabled=%s, k=%.2f, min=%d, max=%d, sparse<%d, keyframes=%s/%d, fc_mode=%s, fc_fmt=%s)",
+        db_path,
+        cache_path,
+        cfg.database.cache_raw_predictions,
+        cfg.database.min_cache_score,
+        cfg.output_filter.prefer_tag_level_thresholds,
+        cfg.output_filter.tag_level_threshold_relative_offset,
+        cfg.output_filter.default_threshold,
+        cfg.output_filter.allowed_categories,
+        cfg.video.enabled,
+        cfg.video.density_k,
+        cfg.video.min_frames,
+        cfg.video.max_frames,
+        cfg.video.sparse_below_frames,
+        cfg.video.extract_keyframes,
+        cfg.video.max_keyframes,
+        cfg.video.frame_cache_mode,
+        cfg.video.frame_cache_format,
     )
 
     if infer_backends_needed:

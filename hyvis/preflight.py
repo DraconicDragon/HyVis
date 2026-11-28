@@ -124,15 +124,15 @@ def run_preflight(
             from hyvis.hydrus import format_boot_time
 
             boot_time = format_boot_time(float(boot_val))
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.debug("Hydrus get_client_info skipped/failed during preflight: %s", exc)
 
     service_name_by_key: dict[str, str] = {}
     try:
         raw_services = client.get_services().get("services", {})
         service_name_by_key = {k: str(v.get("name", k)) for k, v in raw_services.items()}
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.debug("Hydrus get_services failed during preflight: %s", exc)
 
     # 2. Collect Candidate Hashes
     _report("Collecting candidate files...")
@@ -149,6 +149,12 @@ def run_preflight(
         raw_hashes |= pq_hashes
 
     all_hashes = sorted(raw_hashes)
+    logger.debug(
+        "Preflight collected %d unique candidate hash(es) (tag_query_counts=%s, page_query_counts=%s)",
+        len(all_hashes),
+        tag_counts,
+        page_counts,
+    )
 
     # 3. Filter by MIME
     file_infos: list[FileInfo] = []

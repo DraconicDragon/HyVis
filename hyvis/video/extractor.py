@@ -678,10 +678,18 @@ def iter_extract_frames(
     )
     active_strategy = strategy or select_strategy(active_probe, active_plan)
 
+    t_ext0 = time.perf_counter()
+    dur_str = f"{active_probe.duration_s:.2f}s" if active_probe.duration_s is not None else "?"
+    fps_str = f"{active_probe.fps:.2f}" if active_probe.fps is not None else "?"
     logger.debug(
-        "Extracting '%s' | kind=%s | mode=%s | planned=%d (keyframes=%d) | strategy=%s",
+        "Extracting '%s' | kind=%s | res=%dx%d | codec=%s | dur=%s | fps=%s | mode=%s | planned=%d (keyframes=%d) | strategy=%s",
         active_probe.path.name,
         active_probe.kind,
+        active_probe.width,
+        active_probe.height,
+        active_probe.codec or active_probe.format_name,
+        dur_str,
+        fps_str,
         active_plan.mode,
         active_plan.target_count,
         active_plan.keyframe_count,
@@ -702,6 +710,12 @@ def iter_extract_frames(
 
     if yielded_count == 0:
         raise RuntimeError(f"Decoded 0 frames from media file '{active_probe.path}'.")
+    logger.debug(
+        "Finished extracting '%s': %d frame(s) in %.1f ms",
+        active_probe.path.name,
+        yielded_count,
+        (time.perf_counter() - t_ext0) * 1000.0,
+    )
 
 
 def extract_frames(

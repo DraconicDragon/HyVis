@@ -255,10 +255,24 @@ async def infer_files(
     if plan.refilter_files and plan.cache_model_row is not None:
         vocab = cache_db.get_vocab(plan.cache_model_row)
         if vocab is None:
+            logger.warning(
+                "Missing vocab row %d in cache.db for '%s'; falling back to model inference for %d file(s).",
+                plan.cache_model_row,
+                model_cfg.model_id,
+                len(plan.refilter_files),
+            )
             # Defensive fallback: move to GPU pass if vocab row disappeared unexpectedly
             plan.files_to_infer.extend(plan.refilter_files)
             plan.refilter_files.clear()
         else:
+            t_pass_a0 = time.perf_counter()
+            logger.debug(
+                "Pass A starting for '%s': %d cached item(s) | prefer_tlt=%s | default_thresh=%.2f",
+                model_cfg.model_id,
+                len(plan.refilter_files),
+                eff_filter.prefer_tag_level_thresholds,
+                eff_filter.default_threshold,
+            )
             model_meta_by_id[model_cfg.model_id] = (vocab.variant_id, vocab.vocab_hash, plan.filter_hash)
             cpu_pipeline = build_transform_pipeline_from_vocab(vocab, eff_filter)
             has_video_adjust = config.video.enabled and config.video.threshold_adjust_value != 0.0
@@ -321,6 +335,12 @@ async def infer_files(
 
                     stats.refiltered += 1
                     stats.total_tags_enqueued += len(prefixed_tags)
+                    logger.debug(
+                        "CPU refiltered %s (%s) -> %d tag(s)",
+                        fi.file_hash[:8],
+                        fi.mime,
+                        len(prefixed_tags),
+                    )
 
                     if idx % 25 == 0 or idx == len(plan.refilter_files) - 1:
                         progress.set_last_file_info(fi.file_hash, model_cfg.model_id, len(prefixed_tags), redraw=False)
@@ -331,6 +351,14 @@ async def infer_files(
                     progress.tick(errors=1)
 
             db.commit()
+            logger.debug(
+                "Pass A finished for '%s': %d refiltered in %.1f ms (zero_tags=%d, errors=%d)",
+                model_cfg.model_id,
+                stats.refiltered,
+                (time.perf_counter() - t_pass_a0) * 1000.0,
+                stats.zero_tags,
+                stats.errors,
+            )
 
     # region Pass B: Model Inference (only if files still need model inference)
     if not plan.files_to_infer:
@@ -459,6 +487,20 @@ async def infer_files(
 
             progress.reset_start_time()
             pipeline = build_transform_pipeline(session, eff_filter)
+            tlt_supported = TagLevelThresholds.is_supported(session) and session.tagger.thresholds is not None
+            tlt_active = eff_filter.prefer_tag_level_thresholds and tlt_supported
+            logger.info(
+                "Model '%s' filter setup | batch_size=%d | TLT=%s (supported=%s, offset=%.2f) | "
+                "default_thresh=%.2f | video_thresh_adj=%s(%+.2f)",
+                model_cfg.model_id,
+                model_cfg.batch_size,
+                "active" if tlt_active else "inactive",
+                tlt_supported,
+                eff_filter.tag_level_threshold_relative_offset,
+                eff_filter.default_threshold,
+                config.video.threshold_adjust_mode,
+                config.video.threshold_adjust_value,
+            )
             has_video_adjust = config.video.enabled and config.video.threshold_adjust_value != 0.0
             video_pipeline = (
                 build_transform_pipeline(session, eff_filter, video_cfg=config.video)
@@ -558,6 +600,12 @@ async def infer_files(
                             consecutive_errors = 0
                             stats.ok += 1
                             stats.total_tags_enqueued += tag_count
+                            logger.debug(
+                                "Inferred static %s (%s) -> %d tag(s)",
+                                file_hash[:8],
+                                fi.mime,
+                                tag_count,
+                            )
                             batch_processed += 1
                             last_file_hash = file_hash
                             last_tag_count = tag_count
@@ -690,6 +738,14 @@ async def infer_files(
                         consecutive_errors = 0
                         stats.ok += 1
                         stats.total_tags_enqueued += tag_count
+                        logger.debug(
+                            "Committed multi-frame %s (%s): %d/%d frame(s) -> %d tag(s)",
+                            fh[:8],
+                            fi.mime,
+                            agg.frame_count,
+                            expected,
+                            tag_count,
+                        )
                         progress.set_sub_status("", redraw=False)
                         progress.set_last_file_info(fh, model_cfg.model_id, tag_count, redraw=False)
                         progress.tick(processed=1)
@@ -775,7 +831,7 @@ async def infer_files(
                     _drain_decode_errors()
                     if total_frames_inferred > 0:
                         fr_elapsed = max(time.monotonic() - multiframe_t0, 1e-3)
-                        logger.debug(
+                        logger.info(
                             "Multi-frame pass for '%s': inferred %d frame(s) across %d file(s) in %.1fs (%.1f fr/s).",
                             model_cfg.model_id,
                             total_frames_inferred,
