@@ -3,9 +3,9 @@
 > [!IMPORTANT]
 > **Work in Progress**: HyVis is functional and ready to use, but is still in pre-1.0 development. Minor breaking changes to configuration settings or CLI options may occur prior to v1.0 without automated migration paths.
 
-HyVis is a vibecoded local autotagging utility with optional desktop interface for your [Hydrus client](https://hydrusnetwork.github.io/hydrus/). It pairs vision transformer classification models with customizable tag filtering to automatically tag files and push them to Hydrus.
+HyVis is a vibecoded local autotagger for your [Hydrus client](https://hydrusnetwork.github.io/hydrus/) with a CLI and optional desktop GUI . It tags your media using AI tagging models and gives you plenty of options to filter the output.
 
-HyVis reads files directly from your disk using paths retrieved from Hydrus file metadata, so it must run on the same machine (or have direct storage access) as your Hydrus client (I don't have a setup to test if files being saved on a NAS or similar works or not).
+HyVis reads files directly from your disk using paths retrieved from Hydrus, so it must run on the same machine (or have direct storage access) as your Hydrus client (files stored on a NAS or network share haven't been tested).
 
 ## Table of Contents
 
