@@ -29,6 +29,9 @@ ExtractionStrategy = Literal["static", "pillow_animated", "pyav_sequential", "py
 _SEEK_MIN_DURATION_S = 30.0
 _SEEK_MIN_INTERVAL_S = 2.5
 
+#: Maximum forward time gap (seconds) to decode linearly instead of issuing a backward keyframe seek.
+_FORWARD_CURSOR_MAX_GAP_S = 6.0
+
 #: Known intra-only codecs where every frame is a keyframe (fallback if av.codec.Properties is unavailable).
 _KNOWN_INTRA_ONLY_CODECS: frozenset[str] = frozenset(
     {"mjpeg", "prores", "dnxhd", "ffv1", "utvideo", "huffyuv", "hap", "rawvideo", "png", "qtrle", "cfhd", "magicyuv"}
@@ -425,7 +428,7 @@ def _extract_video_sequential(
 
 
 def _extract_video_seek(probe: MediaProbe, plan: FramePlan) -> Iterator[ExtractedFrame]:
-    """Extract target timestamps via backward keyframe seeks + short forward decode."""
+    """Extract targets via keyframe seeks, reusing a forward decoder for nearby timestamps."""
     av = _import_av()
 
     with av.open(str(probe.path)) as container:
@@ -440,25 +443,50 @@ def _extract_video_seek(probe: MediaProbe, plan: FramePlan) -> Iterator[Extracte
         time_base = stream.time_base
         out_idx = 0
         logged_rotation = False
+        decode_iter: Iterator[Any] | None = None
+        curr_rel_t: float | None = None
+        last_yielded_img: Image.Image | None = None
+        last_yielded_t: float | None = None
 
         for target_idx, target_t in enumerate(plan.times_s):
-            seek_pts = round((target_t + start_s) / time_base)
-            try:
-                container.seek(seek_pts, backward=True, stream=stream)
-            except av.FFmpegError as exc:
-                logger.warning(
-                    "Seek failed at %.2fs in '%s' (%s); falling back to sequential for remaining %d target(s).",
-                    target_t,
-                    probe.path.name,
-                    exc,
-                    len(plan.times_s) - target_idx,
+            if curr_rel_t is not None and curr_rel_t + 1e-3 >= target_t and last_yielded_img is not None:
+                yield ExtractedFrame(
+                    index=out_idx,
+                    source_index=None,
+                    timestamp_s=last_yielded_t,
+                    image=last_yielded_img.copy(),
                 )
-                remaining_plan = dataclasses.replace(plan, times_s=plan.times_s[target_idx:])
-                yield from _extract_video_sequential(probe, remaining_plan, start_out_idx=out_idx)
-                return
+                out_idx += 1
+                continue
+
+            need_seek = (
+                decode_iter is None
+                or curr_rel_t is None
+                or (target_t - curr_rel_t) > _FORWARD_CURSOR_MAX_GAP_S
+            )
+            if need_seek:
+                seek_pts = round((target_t + start_s) / time_base)
+                try:
+                    container.seek(seek_pts, backward=True, stream=stream)
+                except av.FFmpegError as exc:
+                    logger.warning(
+                        "Seek failed at %.2fs in '%s' (%s); falling back to sequential for remaining %d target(s).",
+                        target_t,
+                        probe.path.name,
+                        exc,
+                        len(plan.times_s) - target_idx,
+                    )
+                    remaining_plan = dataclasses.replace(plan, times_s=plan.times_s[target_idx:])
+                    yield from _extract_video_sequential(probe, remaining_plan, start_out_idx=out_idx)
+                    return
+
+                decode_iter = container.decode(stream)
+                curr_rel_t = None
 
             found = False
-            for step, frame in enumerate(container.decode(stream)):
+            unlabeled_steps = 0
+            assert decode_iter is not None
+            for frame in decode_iter:
                 if not logged_rotation:
                     rot = getattr(frame, "rotation", 0)
                     if rot:
@@ -467,22 +495,35 @@ def _extract_video_seek(probe: MediaProbe, plan: FramePlan) -> Iterator[Extracte
 
                 f_time = frame.time
                 rel_t = (f_time - start_s) if f_time is not None else None
+                if rel_t is None:
+                    unlabeled_steps += 1
+                else:
+                    curr_rel_t = rel_t
+                    unlabeled_steps = 0
 
                 # Accept once timestamp reaches target (or safety cap if PTS broken)
-                if rel_t is None or rel_t + 1e-3 >= target_t or step >= 600:
-                    img = _av_frame_to_pil(frame)
-                    yield ExtractedFrame(
-                        index=out_idx,
-                        source_index=None,
-                        timestamp_s=round(rel_t, 4) if rel_t is not None else round(target_t, 4),
-                        image=img,
-                    )
-                    out_idx += 1
-                    found = True
-                    break
+                if rel_t is None and unlabeled_steps < 600:
+                    continue
+                if rel_t is not None and rel_t + 1e-3 < target_t:
+                    continue
+
+                img = _av_frame_to_pil(frame)
+                ts_val = round(rel_t, 4) if rel_t is not None else round(target_t, 4)
+                last_yielded_img = img
+                last_yielded_t = ts_val
+                yield ExtractedFrame(
+                    index=out_idx,
+                    source_index=None,
+                    timestamp_s=ts_val,
+                    image=img,
+                )
+                out_idx += 1
+                found = True
+                break
 
             if not found:
                 logger.debug("Seek to %.2fs in '%s' reached EOF without a frame.", target_t, probe.path.name)
+                decode_iter = None
 
 
 # endregion

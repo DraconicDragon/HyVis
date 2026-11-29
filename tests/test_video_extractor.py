@@ -207,6 +207,9 @@ def test_pyav_applies_display_rotation(tmp_path: Path) -> None:
 def test_pyav_mid_seek_error_falls_back_sequential(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Verify a mid-video seek() FFmpegError resumes sequentially without dropping remaining frames."""
     av = pytest.importorskip("av")
+    import hyvis.video.extractor as extractor_mod
+
+    monkeypatch.setattr(extractor_mod, "_FORWARD_CURSOR_MAX_GAP_S", 0.1)
     mp4_path = tmp_path / "mid_seek_err.mp4"
     _write_test_video(mp4_path, num_frames=48, fps=24)
 
@@ -242,6 +245,56 @@ def test_pyav_mid_seek_error_falls_back_sequential(tmp_path: Path, monkeypatch: 
     frames = list(_extract_video_seek(probe, plan))
     assert len(frames) == 4
     assert [f.index for f in frames] == [0, 1, 2, 3]
+
+
+def test_pyav_forward_cursor_avoids_redecoding_gops(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Nearby targets should share one seek and decode each frame at most once."""
+    av = pytest.importorskip("av")
+    mp4_path = tmp_path / "forward_cursor.mp4"
+    num_frames = 40
+    _write_multi_gop_video(mp4_path, num_frames=num_frames, fps=20, gop_size=10)
+
+    probe = probe_media(mp4_path)
+    plan = plan_frames(
+        probe.duration_s,
+        probe.total_frames,
+        config=FramePlanConfig(min_frames=4, max_frames=4),
+    )
+    original_av_open = av.open
+    stats = {"decoded": 0, "seeks": 0}
+
+    class _DecodeStatsContainerProxy:
+        def __init__(self, real_container: Any) -> None:
+            self._real = real_container
+
+        def seek(self, *args: Any, **kwargs: Any) -> Any:
+            stats["seeks"] += 1
+            return self._real.seek(*args, **kwargs)
+
+        def decode(self, *args: Any, **kwargs: Any) -> Any:
+            for frame in self._real.decode(*args, **kwargs):
+                stats["decoded"] += 1
+                yield frame
+
+        def __enter__(self) -> Self:
+            return self
+
+        def __exit__(self, *args: object) -> None:
+            self._real.close()
+
+        def __getattr__(self, name: str) -> Any:
+            return getattr(self._real, name)
+
+    monkeypatch.setattr(
+        av,
+        "open",
+        lambda *args, **kwargs: _DecodeStatsContainerProxy(original_av_open(*args, **kwargs)),
+    )
+
+    frames = list(_extract_video_seek(probe, plan))
+    assert len(frames) == 4
+    assert stats["decoded"] <= num_frames
+    assert stats["seeks"] == 1
 
 
 def _write_multi_gop_video(path: Path, *, num_frames: int = 40, fps: int = 20, gop_size: int = 10) -> None:
