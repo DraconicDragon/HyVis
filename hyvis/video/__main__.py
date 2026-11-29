@@ -71,8 +71,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--dedup-threshold",
         type=float,
-        default=0.04,
-        help="Normalized dedup difference threshold 0.0-0.5 (default: 0.04).",
+        default=0.045,
+        help="Normalized dedup difference threshold 0.0-0.5 (default: 0.045).",
     )
     parser.add_argument(
         "--dedup-size",

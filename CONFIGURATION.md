@@ -258,6 +258,8 @@ When `enabled` is `false` (default), videos and multi-frame animations are skipp
 | `sparse_below_frames` | Integer | No | Files with fewer total frames than this threshold (`1` to `2048`) use frame-count scaling instead of duration scaling. <br> Defaults to `32`. |
 | `extract_keyframes` | Boolean | No | When enabled, also scans video containers for keyframe (I-frame) timestamps and extracts up to `max_keyframes` alongside uniform sampling. Many videos force periodic keyframes (e.g. every ~2-5 seconds). Scene changes may trigger keyframes but it is not guaranteed. Skipped automatically on intra-only codecs and animated images. <br> Defaults to `false`. |
 | `max_keyframes` | Integer | No | Upper limit on keyframes extracted per video (`1` to `7200`) when `extract_keyframes` is enabled. Exceeding keyframes are evenly thinned across the keyframe list. <br> Defaults to `32`. |
+| `deduplicate_frames` | Boolean | No | Drops visually redundant frames before frame caching and inference, using local tile differences and global image drift. <br> Defaults to `true`. |
+| `dedup_threshold` | Float | No | Maximum normalized visual difference (`0.0` to `0.5`) allowed for frames to be considered duplicates. Lower values are stricter; higher values remove more minor changes. `0.05` is likely already too lenient for lineart content such as cartoon / anime. Purely realistic/high fidelity content seems to work well at or even above 0.1. <br> Defaults to `0.045`. |
 | `threshold_adjust_mode` | String | No | Formula used by `threshold_adjust_value` to modify resolved output thresholds for videos and animated images. Options: `"headroom"`, `"additive"`, `"multiplier"`.<br>• `"headroom"`: Positive `k` raises thresholds toward `1.0` via `T + (1 - T) * k`; negative `k` scales toward `0.0` via `T * (1 + k)`.<br>• `"additive"`: Adds a flat offset `T + k` (clamped to `[0.0, 1.0]`).<br>• `"multiplier"`: Scales proportionally via `T * (1 + k)` (clamped to `[0.0, 1.0]`). <br> Defaults to `"headroom"`. |
 | `threshold_adjust_value` | Float | No | Adjustment parameter `k` (`-1.0` to `1.0`) applied to resolved thresholds for videos/animations. Positive values raise thresholds (stricter, reduces false positives); `0.0` disables adjustment. <br> Defaults to `0.0`. |
 | `frame_cache_mode` | String | No | Where extracted frames live during inference. Options: `"auto"`, `"memory"`, `"disk"`. <br>• `"auto"`: Streams in memory for 1 model; caches frames on disk for 2+ models.<br>• `"memory"`: Never writes extracted frames to disk (re-extracts per model).<br>• `"disk"`: Always saves extracted frames to disk until all models finish the file.<br>*(Note: When disk caching is active on multi-model runs, the first model receives original in-memory decoded frames while subsequent models read disk-cached frames.)* <br> Defaults to `"auto"`. |
@@ -278,6 +280,8 @@ max_frames = 128
 sparse_below_frames = 32
 extract_keyframes = false
 max_keyframes = 32
+deduplicate_frames = true
+dedup_threshold = 0.045
 threshold_adjust_mode = "headroom"
 threshold_adjust_value = 0.0
 frame_cache_mode = "auto"
