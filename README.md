@@ -17,7 +17,7 @@ HyVis reads files directly from your disk using paths retrieved from Hydrus, so 
   - [Desktop Interface (GUI)](#desktop-interface-gui)
   - [HyVis CLI](#hyvis-cli)
   - [Configuration](#configuration)
-    - [Supported and Recommended Models](#supported-and-recommended-models)
+    - [Supported File Types and Models](#supported-file-types-and-models)
   - [Useful CLI Flags](#useful-cli-flags)
 - [FAQ](#faq)
 
@@ -233,9 +233,10 @@ For a comprehensive list of all configuration options, see the [Configuration Gu
 
 - [`tagging_multi_model.toml`](config_examples/tagging_multi_model.toml) - A more advanced example config that uses 2 models (one outputting Danbooru tags, the other E621 tags) to tag files and puts each model's output in separate tag services
 
-#### Supported and Recommended Models
+#### Supported File Types and Models
 
-Please see [SUPPORTED_MODELS.md](SUPPORTED_MODELS.md)
+- For supported file types, please see [SUPPORTED_FILETYPES.md](SUPPORTED_FILETYPES.md)
+- For supported and recommended models, please see [SUPPORTED_MODELS.md](SUPPORTED_MODELS.md)
 
 ### Useful CLI Flags
 
