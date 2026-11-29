@@ -17,10 +17,62 @@ jobs:
         with:
           fetch-depth: 0
 
+      - name: Write git-cliff configuration
+        run: |
+          cat > "$RUNNER_TEMP/cliff.toml" <<'EOF'
+          [changelog]
+          body = """
+          {% if version %}\
+              ## [{{ version | trim_start_matches(pat="v") }}] - {{ timestamp | date(format="%Y-%m-%d") }}
+          {% else %}\
+              ## [unreleased]
+          {% endif %}\
+          {% for entry in commits | commit_groups(groups=commit_parsers_groups) %}
+              ### {{ entry.group | striptags | trim | upper_first }}
+              {% for commit in entry.commits %}
+                  - {% if commit.scope %}*({{ commit.scope }})* {% endif %}\
+                      {% if commit.breaking %}[**breaking**] {% endif %}\
+                      {{ commit.message | upper_first }}\
+              {% endfor %}
+          {% endfor %}
+          {% if version %}
+              {% if previous.version %}
+                  **All changes**: https://github.com/DraconicDragon/HyVis/compare/{{ previous.version }}...{{ version }}
+              {% endif %}
+          {% endif %}
+          """
+          trim = true
+
+          [git]
+          conventional_commits = true
+          filter_unconventional = true
+          commit_parsers = [
+              { message = '(?i)^[a-z]+(\([^)]*\))?!?:\s*update$', skip = true },
+              { message = "^feat", group = "Features" },
+              { message = "^fix", group = "Bug Fixes" },
+              { message = "^docs?", skip = true },
+              { message = "^perf", group = "Performance" },
+              { message = "^refactor", group = "Refactoring" },
+              { message = "^test", skip = true },
+              { message = "^style", group = "Styling" },
+              { message = '^chore\(release\): prepare for', skip = true },
+              { message = '^chore\(deps.*\)', skip = true },
+              { message = '^chore\(pr\)', skip = true },
+              { message = '^chore\(pull\)', skip = true },
+              { body = ".*security", group = "Security" },
+              { message = "^build|^chore|^ci", group = "Other Changes" },
+              { message = "^revert", group = "Reverts" },
+              { message = ".*", group = "Other" },
+          ]
+          filter_commits = false
+          sort_commits = "oldest"
+          EOF
+
       - name: Generate release notes
         uses: orhun/git-cliff-action@v4
         with:
-          args: --latest --strip header
+          config: ${{ runner.temp }}/cliff.toml
+          args: --latest
         env:
           OUTPUT: release-notes.md
 
