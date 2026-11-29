@@ -17,8 +17,7 @@ HyVis reads files directly from your disk using paths retrieved from Hydrus, so 
   - [Desktop Interface (GUI)](#desktop-interface-gui)
   - [HyVis CLI](#hyvis-cli)
   - [Configuration](#configuration)
-    - [Supported File Types and Models](#supported-file-types-and-models)
-  - [Useful CLI Flags](#useful-cli-flags)
+  - [Supported File Types and Models](#supported-file-types-and-models)
 - [FAQ](#faq)
 
 ---
@@ -160,7 +159,8 @@ Otherwise your GPU should support cu128 and you may even increase value to `cu13
 
 ## Updating
 
-You can update HyVis by using the commands below *or* use the update\.sh script (Linux / macOS) or update.bat (Windows) in the repository root.
+You can update HyVis by using the commands below *or* use the update\.sh script (Linux / macOS) or update.bat (Windows) in the repository root.  
+The scripts assume the installation steps were followed, so if you are an advanced user and used something like [`uv`](https://docs.astral.sh/uv/) to install HyVis then you should probably not use the update scripts.
 
 ```bash
 cd HyVis
@@ -233,55 +233,13 @@ For a comprehensive list of all configuration options, see the [Configuration Gu
 
 - [`tagging_multi_model.toml`](config_examples/tagging_multi_model.toml) - A more advanced example config that uses 2 models (one outputting Danbooru tags, the other E621 tags) to tag files and puts each model's output in separate tag services
 
-#### Supported File Types and Models
+>[!TIP]
+> If a run was interrupted after inference during the "Push" phase, or if you ran with `--infer-only`, all tags remain safely queued in the database. Run `hyvis <config.toml> --push-only` whenever you are ready to send them to Hydrus.
+
+### Supported File Types and Models
 
 - For supported file types, please see [SUPPORTED_FILETYPES.md](SUPPORTED_FILETYPES.md)
 - For supported and recommended models, please see [SUPPORTED_MODELS.md](SUPPORTED_MODELS.md)
-
-### Useful CLI Flags
-
-- `-h`, `--help`
-  Show the help message and all available CLI flags.
-- `-y`, `--yes`
-  Skip all interactive confirmation prompts.
-- `-f`, `--force`
-  Ignore the local `inference_log` and `cache.db`; re-run GPU inference on all matching files.
-- `--resume`
-  Resume an unfinished inference run from `hyvis.db` using its saved config snapshot (`CONFIG_PATH` is optional).
-- `--discard-run`
-  Discard any unfinished run state in `hyvis.db` and start a fresh run.
-- `--db PATH`
-  Override the operational database (`hyvis.db`) path (also used when running `--resume` without `CONFIG_PATH`).
-- `--cache-db PATH`
-  Override the disposable prediction cache (`cache.db`) path.
-- `--infer-only`
-  Run model inference and queue tags in `hyvis.db`, but do not send any tags to Hydrus.
-- `--dry-run`
-  Run model inference and tag filtering without saving to the database or pushing to Hydrus.
-- `--no-preview`
-  Skip any [configured page previews](CONFIGURATION.md#hydruspreview).
-- `--push-only`
-  Skip file queries and inference; immediately push any pending tags sitting in the local database queue to Hydrus.
-- `--clear-cache`
-  Clear the raw prediction cache from `cache.db` and run `VACUUM` to reclaim disk space.
-- `--no-wait`
-  Do not wait for Hydrus if it is offline/unreachable; fail fast instead.
-- `--log-level {DEBUG,INFO,WARNING,ERROR}`
-  Override the logging verbosity for the session log file (will override TOML log level setting).
-- `--api-url` / `--api-key`
-  Override the [connection parameters](CONFIGURATION.md#hydrus) specified in your TOML config. Useful for running the same config against multiple Hydrus clients.
-- <a id="extra-hash-file"></a>`--extra-hash-file PATH`
-  For compatibility with [wd-e621-hydrus-tagger](https://github.com/Garbevoir/wd-e621-hydrus-tagger). Process a text file containing one SHA256 hash per line.
-
-#### GUI (`hyvis-gui`) CLI Flags
-
-- `--hot-restart`
-  For development. Continuously restarts app after window is closed.
-- `--dev`
-  For development. Displays a very simple devtools bar below the top bar with some actions that can be helpful.
-
->[!TIP]
-> If a run was interrupted after inference during the "Push" phase, or if you ran with `--infer-only`, all tags remain safely queued in the database. Run `hyvis <config.toml> --push-only` whenever you are ready to send them to Hydrus.
 
 ## FAQ
 
