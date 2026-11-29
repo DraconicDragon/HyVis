@@ -73,6 +73,7 @@ class ExtractionResult:
     frames: list[ExtractedFrame]
     elapsed_s: float
     strategy: ExtractionStrategy
+    duplicates_skipped: int = 0
 
 
 # region Probing & Orientation Helpers
@@ -428,7 +429,10 @@ def _extract_video_sequential(
 
 
 def _extract_video_seek(probe: MediaProbe, plan: FramePlan) -> Iterator[ExtractedFrame]:
-    """Extract targets via keyframe seeks, reusing a forward decoder for nearby timestamps."""
+    """
+    Extract target timestamps using backward keyframe seeks, keeping a forward-decode cursor
+    when consecutive targets fall within `_FORWARD_CURSOR_MAX_GAP_S` to avoid re-decoding the same GOP.
+    """
     av = _import_av()
 
     with av.open(str(probe.path)) as container:
@@ -443,12 +447,14 @@ def _extract_video_seek(probe: MediaProbe, plan: FramePlan) -> Iterator[Extracte
         time_base = stream.time_base
         out_idx = 0
         logged_rotation = False
+
         decode_iter: Iterator[Any] | None = None
         curr_rel_t: float | None = None
         last_yielded_img: Image.Image | None = None
         last_yielded_t: float | None = None
 
         for target_idx, target_t in enumerate(plan.times_s):
+            # If the previously decoded frame already covers this target (e.g. close keyframe/uniform pair)
             if curr_rel_t is not None and curr_rel_t + 1e-3 >= target_t and last_yielded_img is not None:
                 yield ExtractedFrame(
                     index=out_idx,
@@ -459,11 +465,8 @@ def _extract_video_seek(probe: MediaProbe, plan: FramePlan) -> Iterator[Extracte
                 out_idx += 1
                 continue
 
-            need_seek = (
-                decode_iter is None
-                or curr_rel_t is None
-                or (target_t - curr_rel_t) > _FORWARD_CURSOR_MAX_GAP_S
-            )
+            # Continue decoding forward when the next target is close ahead; otherwise jump via seek
+            need_seek = decode_iter is None or curr_rel_t is None or (target_t - curr_rel_t) > _FORWARD_CURSOR_MAX_GAP_S
             if need_seek:
                 seek_pts = round((target_t + start_s) / time_base)
                 try:
@@ -705,6 +708,10 @@ def iter_extract_frames(
     strategy: ExtractionStrategy | None = None,
     extract_keyframes: bool = False,
     max_keyframes: int = 32,
+    deduplicate: bool = False,
+    dedup_threshold: float = 0.04,
+    dedup_size: int = 64,
+    dedup_stats: dict[str, int] | None = None,
 ) -> Iterator[ExtractedFrame]:
     """
     Stream upright RGB PIL images from any static image, animated image, or video.
@@ -723,7 +730,7 @@ def iter_extract_frames(
     dur_str = f"{active_probe.duration_s:.2f}s" if active_probe.duration_s is not None else "?"
     fps_str = f"{active_probe.fps:.2f}" if active_probe.fps is not None else "?"
     logger.debug(
-        "Extracting '%s' | kind=%s | res=%dx%d | codec=%s | dur=%s | fps=%s | mode=%s | planned=%d (keyframes=%d) | strategy=%s",
+        "Extracting '%s' | kind=%s | res=%dx%d | codec=%s | dur=%s | fps=%s | mode=%s | planned=%d (keyframes=%d) | strategy=%s | dedup=%s",
         active_probe.path.name,
         active_probe.kind,
         active_probe.width,
@@ -735,6 +742,7 @@ def iter_extract_frames(
         active_plan.target_count,
         active_plan.keyframe_count,
         active_strategy,
+        f"on(t={dedup_threshold},s={dedup_size})" if deduplicate else "off",
     )
 
     if active_strategy in ("static", "pillow_animated"):
@@ -744,17 +752,36 @@ def iter_extract_frames(
     else:
         gen = _extract_video_sequential(active_probe, active_plan)
 
+    deduper = None
+    if deduplicate and active_strategy != "static" and active_plan.target_count > 1:
+        from hyvis.video.dedup import FrameDeduplicator
+
+        deduper = FrameDeduplicator(threshold=dedup_threshold, size=dedup_size)
+
+    raw_decoded = 0
     yielded_count = 0
+    skipped_dups = 0
     for item in gen:
+        raw_decoded += 1
+        if deduper is not None and not deduper.check_and_keep(item.image):
+            skipped_dups += 1
+            continue
+        item.index = yielded_count
         yielded_count += 1
         yield item
 
-    if yielded_count == 0:
+    if raw_decoded == 0:
         raise RuntimeError(f"Decoded 0 frames from media file '{active_probe.path}'.")
+
+    if dedup_stats is not None:
+        dedup_stats["skipped"] = skipped_dups
+
+    dup_note = f" ({skipped_dups} duplicate(s) skipped)" if skipped_dups else ""
     logger.debug(
-        "Finished extracting '%s': %d frame(s) in %.1f ms",
+        "Finished extracting '%s': %d unique frame(s)%s in %.1f ms",
         active_probe.path.name,
         yielded_count,
+        dup_note,
         (time.perf_counter() - t_ext0) * 1000.0,
     )
 
@@ -766,6 +793,9 @@ def extract_frames(
     strategy: ExtractionStrategy | None = None,
     extract_keyframes: bool = False,
     max_keyframes: int = 32,
+    deduplicate: bool = False,
+    dedup_threshold: float = 0.04,
+    dedup_size: int = 64,
 ) -> ExtractionResult:
     """
     Probe, plan, and extract all target frames into memory with timing telemetry.
@@ -780,6 +810,7 @@ def extract_frames(
         max_keyframes=max_keyframes,
     )
     active_strategy = strategy or select_strategy(probe, plan)
+    dedup_stats: dict[str, int] = {"skipped": 0}
     frames = list(
         iter_extract_frames(
             path,
@@ -789,6 +820,10 @@ def extract_frames(
             strategy=active_strategy,
             extract_keyframes=extract_keyframes,
             max_keyframes=max_keyframes,
+            deduplicate=deduplicate,
+            dedup_threshold=dedup_threshold,
+            dedup_size=dedup_size,
+            dedup_stats=dedup_stats,
         )
     )
     elapsed = time.perf_counter() - t0
@@ -799,6 +834,7 @@ def extract_frames(
         frames=frames,
         elapsed_s=elapsed,
         strategy=active_strategy,
+        duplicates_skipped=dedup_stats["skipped"],
     )
 
 

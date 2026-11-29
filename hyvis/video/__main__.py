@@ -63,6 +63,23 @@ def main(argv: list[str] | None = None) -> int:
         default="auto",
         help="Override PyAV video decode strategy (default: auto).",
     )
+    parser.add_argument(
+        "--dedupe",
+        action="store_true",
+        help="Enable perceptual frame deduplication (default: off in standalone CLI).",
+    )
+    parser.add_argument(
+        "--dedup-threshold",
+        type=float,
+        default=0.04,
+        help="Normalized dedup difference threshold 0.0-0.5 (default: 0.04).",
+    )
+    parser.add_argument(
+        "--dedup-size",
+        type=int,
+        default=64,
+        help="Downscaled square comparison size 16-256 px (default: 64).",
+    )
     parser.add_argument("--out-dir", type=Path, default=None, help="Optional directory to save extracted frames.")
     parser.add_argument(
         "--format",
@@ -96,6 +113,10 @@ def main(argv: list[str] | None = None) -> int:
         parser.error(f"--min-frames ({args.min_frames}) cannot exceed --max-frames ({args.max_frames}).")
     if args.max_keyframes < 1:
         parser.error(f"--max-keyframes must be >= 1, got {args.max_keyframes}.")
+    if not (0.0 <= args.dedup_threshold <= 0.5):
+        parser.error(f"--dedup-threshold must be between 0.0 and 0.5, got {args.dedup_threshold}.")
+    if not (16 <= args.dedup_size <= 256):
+        parser.error(f"--dedup-size must be between 16 and 256, got {args.dedup_size}.")
     if not (1 <= args.quality <= 100):
         parser.error(f"--quality must be between 1 and 100, got {args.quality}.")
 
@@ -154,7 +175,9 @@ def main(argv: list[str] | None = None) -> int:
         kf_info = f" ({uniform_count} uniform + {plan.keyframe_count} keyframes)"
     else:
         kf_info = ""
-    print(f"Plan         : mode={plan.mode} | target_count={plan.target_count}{kf_info} | strategy={effective_strategy}")
+    print(
+        f"Plan         : mode={plan.mode} | target_count={plan.target_count}{kf_info} | strategy={effective_strategy}"
+    )
 
     if plan.times_s:
         shown_t = plan.times_s if args.verbose else plan.times_s[:10]
@@ -176,15 +199,22 @@ def main(argv: list[str] | None = None) -> int:
         strategy=strategy_override,
         extract_keyframes=args.keyframes,
         max_keyframes=args.max_keyframes,
+        deduplicate=args.dedupe,
+        dedup_threshold=args.dedup_threshold,
+        dedup_size=args.dedup_size,
     )
+    parts: list[str] = []
     if args.keyframes:
-        if len(result.frames) == plan.target_count:
-            ext_detail = f" ({uniform_count} uniform + {plan.keyframe_count} keyframes)"
+        if len(result.frames) + result.duplicates_skipped == plan.target_count:
+            parts.append(f"{uniform_count} uniform + {plan.keyframe_count} keyframes")
         else:
-            ext_detail = f" (planned {uniform_count} uniform + {plan.keyframe_count} keyframes)"
-    else:
-        ext_detail = ""
-    print(f"\nExtracted    : {len(result.frames)} frame(s){ext_detail} in {result.elapsed_s * 1000:.1f} ms")
+            parts.append(f"planned {uniform_count} uniform + {plan.keyframe_count} keyframes")
+    if args.dedupe:
+        parts.append(f"{result.duplicates_skipped} duplicate(s) skipped")
+    ext_detail = f" ({', '.join(parts)})" if parts else ""
+    print(
+        f"\nExtracted    : {len(result.frames)} {'unique ' if args.dedupe else ''}frame(s){ext_detail} in {result.elapsed_s * 1000:.1f} ms"
+    )
 
     if args.verbose:
         for f in result.frames:
