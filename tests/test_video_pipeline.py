@@ -972,3 +972,13 @@ def test_video_config_prep_hash_keyframe_compatibility() -> None:
     assert base.prep_hash() == off_diff_max_kf.prep_hash()
     assert on_32.prep_hash() != base.prep_hash()
     assert on_64.prep_hash() != on_32.prep_hash()
+
+
+def test_video_config_prep_hash_dedup_compatibility() -> None:
+    from hyvis.config import VideoConfig
+
+    off = VideoConfig(enabled=True, deduplicate_frames=False)
+    on_default = VideoConfig(enabled=True, deduplicate_frames=True, dedup_threshold=0.04)
+    on_stricter = VideoConfig(enabled=True, deduplicate_frames=True, dedup_threshold=0.02)
+
+    assert len({off.prep_hash(), on_default.prep_hash(), on_stricter.prep_hash()}) == 3

@@ -247,18 +247,18 @@ def test_pyav_mid_seek_error_falls_back_sequential(tmp_path: Path, monkeypatch: 
     assert [f.index for f in frames] == [0, 1, 2, 3]
 
 
-def test_pyav_forward_cursor_avoids_redecoding_gops(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Nearby targets should share one seek and decode each frame at most once."""
+def test_pyav_sparse_gop_webm_seek_decode_overhead(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Nearby targets in a sparse multi-GOP video should share one seek."""
     av = pytest.importorskip("av")
-    mp4_path = tmp_path / "forward_cursor.mp4"
-    num_frames = 40
-    _write_multi_gop_video(mp4_path, num_frames=num_frames, fps=20, gop_size=10)
+    webm_path = tmp_path / "forward_cursor.webm"
+    num_frames = 864
+    _write_sparse_gop_webm(webm_path, num_frames=num_frames, fps=24, gop_size=120)
 
-    probe = probe_media(mp4_path)
+    probe = probe_media(webm_path)
     plan = plan_frames(
         probe.duration_s,
         probe.total_frames,
-        config=FramePlanConfig(min_frames=4, max_frames=4),
+        config=FramePlanConfig(min_frames=12, max_frames=12),
     )
     original_av_open = av.open
     stats = {"decoded": 0, "seeks": 0}
@@ -292,7 +292,7 @@ def test_pyav_forward_cursor_avoids_redecoding_gops(tmp_path: Path, monkeypatch:
     )
 
     frames = list(_extract_video_seek(probe, plan))
-    assert len(frames) == 4
+    assert len(frames) == 12
     assert stats["decoded"] <= num_frames
     assert stats["seeks"] == 1
 
@@ -314,6 +314,28 @@ def _write_multi_gop_video(path: Path, *, num_frames: int = 40, fps: int = 20, g
                 container.mux(pkt)
         for pkt in stream.encode():
             container.mux(pkt)
+
+
+def _write_sparse_gop_webm(path: Path, *, num_frames: int, fps: int, gop_size: int) -> None:
+    """Create a synthetic VP8 WebM with long GOPs for seek/decode-overhead tests."""
+    av = pytest.importorskip("av")
+    try:
+        with av.open(str(path), mode="w") as container:
+            stream = container.add_stream("libvpx", rate=fps)
+            stream.width = 64
+            stream.height = 64
+            stream.pix_fmt = "yuv420p"
+            stream.codec_context.gop_size = gop_size
+
+            for i in range(num_frames):
+                arr = np.full((64, 64, 3), (i * 5) % 250, dtype=np.uint8)
+                vframe = av.VideoFrame.from_ndarray(arr, format="rgb24")
+                for pkt in stream.encode(vframe):
+                    container.mux(pkt)
+            for pkt in stream.encode():
+                container.mux(pkt)
+    except (av.FFmpegError, ValueError) as exc:
+        pytest.skip(f"PyAV VP8 WebM encoding is unavailable: {exc}")
 
 
 def test_pyav_keyframe_extraction_and_thinning(tmp_path: Path) -> None:
@@ -416,3 +438,50 @@ def test_keyframe_missing_pts_falls_back_gracefully(tmp_path: Path, monkeypatch:
     plan = build_video_plan(probe, FramePlanConfig(min_frames=4, max_frames=4), extract_keyframes=True)
     assert plan.keyframe_count == 0
     assert plan.target_count == 4
+
+
+def test_frame_deduplicator_local_spike_global_drift_and_loops() -> None:
+    """Verify 2-cue dedup drops static/jitter/loops while keeping corner spikes and global brightness shifts."""
+    from hyvis.video.dedup import FrameDeduplicator
+
+    dedup = FrameDeduplicator(threshold=0.04, size=64)
+
+    base_arr = np.full((128, 128, 3), 100, dtype=np.uint8)
+    assert dedup.check_and_keep(Image.fromarray(base_arr)) is True
+
+    # 1. Tiny codec-like noise (+2/255 ≈ 0.008) -> duplicate (dropped)
+    jitter_arr = base_arr.copy()
+    jitter_arr[::2, ::2] = 102
+    assert dedup.check_and_keep(Image.fromarray(jitter_arr)) is False
+
+    # 2. Small localized change in one 16x16 corner (mean ~0.006, but local tile ~0.40) -> kept!
+    corner_arr = base_arr.copy()
+    corner_arr[:16, :16] = 200
+    assert dedup.check_and_keep(Image.fromarray(corner_arr)) is True
+
+    # 3. Gentle global lighting shift (+8/255 ≈ 0.031 > 0.018 global limit, < 0.04 local limit) -> kept!
+    pan_arr = np.full((128, 128, 3), 108, dtype=np.uint8)
+    assert dedup.check_and_keep(Image.fromarray(pan_arr)) is True
+
+    # 4. A -> B -> A loop back to base_arr -> duplicate of kept[0] (dropped!)
+    assert dedup.check_and_keep(Image.fromarray(base_arr)) is False
+    assert dedup.kept_count == 3
+
+
+def test_extractor_dedup_collapses_static_animation_and_reindexes(tmp_path: Path) -> None:
+    """Verify iter_extract_frames with deduplicate=True collapses identical frames and reindexes 0..k-1."""
+    gif_path = tmp_path / "loop_hold.gif"
+    red = Image.new("RGB", (64, 64), (220, 20, 20))
+    blue = Image.new("RGB", (64, 64), (20, 20, 220))
+    # 8 frames with only 2 distinct visuals: R, R, R, B, B, R, R, B
+    frames = [red, red, red, blue, blue, red, red, blue]
+    frames[0].save(gif_path, save_all=True, append_images=frames[1:], duration=100, loop=0)
+
+    res_no_dedup = extract_frames(gif_path, deduplicate=False)
+    assert len(res_no_dedup.frames) >= 4
+    assert res_no_dedup.duplicates_skipped == 0
+
+    res_dedup = extract_frames(gif_path, deduplicate=True, dedup_threshold=0.04, dedup_size=64)
+    assert len(res_dedup.frames) == 2
+    assert res_dedup.duplicates_skipped == len(res_no_dedup.frames) - 2
+    assert [f.index for f in res_dedup.frames] == [0, 1]
