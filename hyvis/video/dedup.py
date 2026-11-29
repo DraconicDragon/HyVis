@@ -1,8 +1,9 @@
 """
 dedup.py — Fast perceptual frame deduplication for videos and animated images.
 
-Uses downscaled RGB thumbnails (default 64x64) with a 2-cue comparison inspired by FFmpeg's
-mpdecimate:
+Uses downscaled RGB thumbnails (default 64x64) mapped through a black-floored perceptual
+tone-curve LUT (boosting sensitivity on dark scenes without amplifying near-black codec
+blocking noise) and a 2-cue comparison inspired by FFmpeg's mpdecimate:
   1. Global mean difference: preserves slow camera pans and smooth lighting shifts.
   2. Local max-block difference (grid of pixel tiles): preserves small localized changes
      (facial expressions, blinks, corner props) that global averaging would wash out.
@@ -15,6 +16,23 @@ from __future__ import annotations
 
 import numpy as np
 from PIL import Image
+
+#: Black-floor toe for perceptual tone-curve mapping (prevents near-black codec noise blowup).
+_TONE_TOE = 0.05
+
+
+def _build_tone_lut(toe: float = _TONE_TOE) -> np.ndarray:
+    """Precompute a 256-entry [0.0, 1.0] perceptual LUT over uint8 RGB channel values."""
+    x = np.arange(256, dtype=np.float32) / 255.0
+    lo = float(np.sqrt(toe))
+    hi = float(np.sqrt(1.0 + toe))
+    lut = ((np.sqrt(x + toe) - lo) / (hi - lo)).astype(np.float32)
+    lut[0] = 0.0
+    lut[255] = 1.0
+    return lut
+
+
+_TONE_LUT = _build_tone_lut()
 
 
 class FrameDeduplicator:
@@ -51,11 +69,11 @@ class FrameDeduplicator:
     def _compute_signature(self, img: Image.Image) -> np.ndarray:
         rgb = img if img.mode == "RGB" else img.convert("RGB")
         thumb = rgb.resize((self.size, self.size), Image.Resampling.BILINEAR)
-        return np.asarray(thumb, dtype=np.int16)
+        return np.asarray(thumb, dtype=np.uint8)
 
     def is_duplicate_of(self, cand: np.ndarray, ref: np.ndarray) -> bool:
         """Return True if `cand` is below both global drift and local block spike limits vs `ref`."""
-        diff = np.abs(cand - ref).astype(np.float32) * (1.0 / 255.0)
+        diff = np.abs(_TONE_LUT[cand] - _TONE_LUT[ref])
         if float(diff.mean()) > self.global_limit:
             return False
 
