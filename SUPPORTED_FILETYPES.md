@@ -28,7 +28,7 @@ HyVis uses MIME types and frame counts detected by Hydrus to decide which files 
 | HEIF | `.heif` | `image/heif` | ✅ | For multi-frame HEIF see [Animations](#animations) |
 | Icon | `.ico` | `image/x-icon` | ✅ | Decodes highest-resolution icon |
 | QOI | `.qoi` | `image/qoi` | ✅ | |
-| TIFF | `.tiff` | `image/tiff` | ✅ | For multi-page TIFF see [Animations](#animations) |
+| TIFF | `.tiff` | `image/tiff` | ✅ | Multi-page TIFFs are handled as [Animations](#animations) |
 
 ---
 
@@ -49,6 +49,7 @@ When disabled, multi-frame files are skipped/rejected.
 | AVIF Sequence | `.avifs` | `image/avif-sequence` | ✅ | |
 | HEIC Sequence | `.heics` | `image/heic-sequence` | ⚠️ | Supported via `pillow-heif`; less tested on real-world samples |
 | HEIF Sequence | `.heifs` | `image/heif-sequence` | ⚠️ | Supported via `pillow-heif`; less tested on real-world samples |
+| Multi-page TIFF | `.tiff` | `image/tiff` | ✅ | |
 | Pixiv Ugoira | `.zip` | `application/zip` | ❌ | Not supported, but maybe soon™ |
 
 ---
