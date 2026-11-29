@@ -52,7 +52,11 @@ class VideoPage(BaseConfigPage):
         container, layout = self.create_scroll_layout()
 
         # 1. Master Enable Card
-        self.enable_card = SectionCard(title="Video & Animated Format Processing", field_info=app_fields["video"], parent=container)
+        self.enable_card = SectionCard(
+            title="Video & Animated Format Processing",
+            field_info=app_fields["video"],
+            parent=container,
+        )
         enable_layout = QVBoxLayout()
         enable_layout.setSpacing(6)
 
@@ -148,6 +152,30 @@ class VideoPage(BaseConfigPage):
 
         self.keyframes_card.setContentLayout(kf_outer)
         sampling_outer.addWidget(self.keyframes_card)
+
+        # Frame deduplication nested SectionCard
+        self.dedup_card = SectionCard(
+            field_info=v_fields["deduplicate_frames"],
+            field_name="deduplicate_frames",
+            parent=self.sampling_card,
+        )
+        self.dedup_card.setCheckable(True)
+        self.dedup_card.setChecked(True)
+        self.dedup_card.toggled.connect(self._on_dedup_toggled)
+
+        dedup_outer = QVBoxLayout()
+        dedup_outer.setSpacing(6)
+
+        dedup_form = QFormLayout()
+        dedup_form.setSpacing(8)
+
+        self.dedup_threshold_spin = FloatSpinBox(self.dedup_card, extra_decimals=1, step_scale=0.1)
+        self.dedup_threshold_spin.valueChanged.connect(lambda _: self.emit_changed())
+        self._dedup_thresh_label = add_form_row(dedup_form, v_fields, "dedup_threshold", self.dedup_threshold_spin)
+
+        dedup_outer.addLayout(dedup_form)
+        self.dedup_card.setContentLayout(dedup_outer)
+        sampling_outer.addWidget(self.dedup_card)
 
         self.sampling_card.setContentLayout(sampling_outer)
         layout.addWidget(self.sampling_card)
@@ -264,6 +292,10 @@ class VideoPage(BaseConfigPage):
         self._max_keyframes_label.setEnabled(kf_active)
         self.max_keyframes_spin.setEnabled(kf_active)
 
+        dedup_active = is_enabled and self.dedup_card.isChecked()
+        self._dedup_thresh_label.setEnabled(dedup_active)
+        self.dedup_threshold_spin.setEnabled(dedup_active)
+
         mode = str(self.cache_mode_combo.currentData() or "auto")
         disk_possible = is_enabled and (mode != "memory")
         fmt = str(self.cache_format_combo.currentData() or "jpeg")
@@ -347,6 +379,10 @@ class VideoPage(BaseConfigPage):
         self._sync_enabled_states()
         self.emit_changed()
 
+    def _on_dedup_toggled(self, _checked: bool) -> None:
+        self._sync_enabled_states()
+        self.emit_changed()
+
     def _on_sampling_changed(self) -> None:
         self._update_sampling_preview()
         self.emit_changed()
@@ -372,8 +408,12 @@ class VideoPage(BaseConfigPage):
             self.min_frames_spin.setValue(int(v.min_frames))
             self.max_frames_spin.setValue(int(v.max_frames))
             self.sparse_below_spin.setValue(int(v.sparse_below_frames))
+
             self.keyframes_card.setChecked(bool(v.extract_keyframes))
             self.max_keyframes_spin.setValue(int(v.max_keyframes))
+
+            self.dedup_card.setChecked(bool(v.deduplicate_frames))
+            self.dedup_threshold_spin.setValue(float(v.dedup_threshold))
 
             set_combo_value(self.cache_mode_combo, v.frame_cache_mode)
             set_combo_value(self.cache_format_combo, v.frame_cache_format)
@@ -398,6 +438,8 @@ class VideoPage(BaseConfigPage):
         v_dict["sparse_below_frames"] = int(self.sparse_below_spin.value())
         v_dict["extract_keyframes"] = self.keyframes_card.isChecked()
         v_dict["max_keyframes"] = int(self.max_keyframes_spin.value())
+        v_dict["deduplicate_frames"] = self.dedup_card.isChecked()
+        v_dict["dedup_threshold"] = float(self.dedup_threshold_spin.value())
         v_dict["frame_cache_mode"] = str(self.cache_mode_combo.currentData() or "auto")
         v_dict["frame_cache_format"] = str(self.cache_format_combo.currentData() or "jpeg")
         v_dict["frame_cache_quality"] = int(self.cache_quality_spin.value())
