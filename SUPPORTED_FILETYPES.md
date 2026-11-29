@@ -47,8 +47,8 @@ When disabled, multi-frame files are skipped/rejected.
 | APNG | `.apng` | `image/apng` | ✅ | |
 | Animated WebP | `.webp` | `image/webp` | ✅ | |
 | AVIF Sequence | `.avifs` | `image/avif-sequence` | ✅ | |
-| HEIC Sequence | `.heics` | `image/heic-sequence` | ⚠️ | Supported via `pillow-heif`; less tested on real-world samples |
-| HEIF Sequence | `.heifs` | `image/heif-sequence` | ⚠️ | Supported via `pillow-heif`; less tested on real-world samples |
+| HEIC Sequence | `.heics` | `image/heic-sequence` | ✅ | Supported via `pillow-heif` |
+| HEIF Sequence | `.heifs` | `image/heif-sequence` | ✅ | Supported via `pillow-heif` |
 | Multi-page TIFF | `.tiff` | `image/tiff` | ✅ | |
 | Pixiv Ugoira | `.zip` | `application/zip` | ❌ | Not supported, but maybe soon™ |
 

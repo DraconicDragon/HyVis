@@ -1,5 +1,9 @@
 # TODO
 
+- setting for if max keyframes couldnt be reached (not enough keyframes), fill up to `max_keyframes` using uniform extraction
+
+- option to discard "empty"/flat color frames, with threshold on whats acceptable?
+
 - move threshold adjustment to output filter so it can be per model?
   - keep disabled as long as video / anim setting is disabled (default)
   - add math methods as option to tlt transform so its not only relative offset
