@@ -648,6 +648,7 @@ async def infer_files(
                 pending_refs: deque[tuple[str, int, int]] = deque()
                 decode_errors: queue.SimpleQueue[tuple[FileInfo, Exception]] = queue.SimpleQueue()
                 failed_decode_hashes: set[str] = set()
+                dedup_skipped_by_hash: dict[str, int] = {}
 
                 def _multiframe_image_stream() -> Iterator[Any]:
                     for fi in multiframe_files:
@@ -665,6 +666,7 @@ async def infer_files(
                                 max_keyframes=config.video.max_keyframes,
                             )
                             expected_n = f_plan.target_count
+                            f_dedup_stats = {"skipped": 0}
 
                             if frame_cache is not None and frame_cache.validate_frames(fi.file_hash, prep_hash):
                                 frame_iter = frame_cache.load_frames(fi.file_hash, prep_hash)
@@ -674,6 +676,9 @@ async def infer_files(
                                     config=plan_cfg,
                                     probe=probe,
                                     plan=f_plan,
+                                    deduplicate=config.video.deduplicate_frames,
+                                    dedup_threshold=config.video.dedup_threshold,
+                                    dedup_stats=f_dedup_stats,
                                 )
                                 if frame_cache is not None:
                                     frame_iter = frame_cache.save_and_yield_frames(fi.file_hash, prep_hash, raw_iter)
@@ -683,6 +688,7 @@ async def infer_files(
                             for frame in frame_iter:
                                 pending_refs.append((fi.file_hash, frame.index, expected_n))
                                 yield frame.image
+                            dedup_skipped_by_hash[fi.file_hash] = f_dedup_stats["skipped"]
 
                         except ImportError as exc:
                             # Environment/dependency failure: stop immediately instead of blaming files
@@ -700,10 +706,11 @@ async def infer_files(
                 active_agg: FrameMaxAggregator | None = None
                 active_expected = 0
                 total_frames_inferred = 0
+                total_dups_skipped = 0
                 multiframe_t0 = time.monotonic()
 
                 def _flush_active_video() -> None:
-                    nonlocal active_hash, active_agg, active_expected, consecutive_errors
+                    nonlocal active_hash, active_agg, active_expected, consecutive_errors, total_dups_skipped
                     if active_hash is None or active_agg is None:
                         return
                     fh = active_hash
@@ -719,11 +726,14 @@ async def infer_files(
                         return
 
                     try:
-                        if expected >= 4 and agg.frame_count < expected / 2:
+                        skipped_dups = dedup_skipped_by_hash.pop(fh, 0)
+                        total_dups_skipped += skipped_dups
+                        effective_frames = agg.frame_count + skipped_dups
+                        if expected >= 4 and effective_frames < expected / 2:
                             logger.warning(
                                 "Video %s yielded significantly fewer frames than planned (%d/%d).",
                                 fh[:8],
-                                agg.frame_count,
+                                effective_frames,
                                 expected,
                             )
 
@@ -739,11 +749,12 @@ async def infer_files(
                         stats.ok += 1
                         stats.total_tags_enqueued += tag_count
                         logger.debug(
-                            "Committed multi-frame %s (%s): %d/%d frame(s) -> %d tag(s)",
+                            "Committed multi-frame %s (%s): %d/%d frame(s), %d duplicate(s) skipped -> %d tag(s)",
                             fh[:8],
                             fi.mime,
                             agg.frame_count,
                             expected,
+                            skipped_dups,
                             tag_count,
                         )
                         progress.set_sub_status("", redraw=False)
@@ -832,10 +843,11 @@ async def infer_files(
                     if total_frames_inferred > 0:
                         fr_elapsed = max(time.monotonic() - multiframe_t0, 1e-3)
                         logger.info(
-                            "Multi-frame pass for '%s': inferred %d frame(s) across %d file(s) in %.1fs (%.1f fr/s).",
+                            "Multi-frame pass for '%s': inferred %d frame(s) across %d file(s), %d duplicate(s) skipped in %.1fs (%.1f fr/s).",
                             model_cfg.model_id,
                             total_frames_inferred,
                             len(multiframe_files),
+                            total_dups_skipped,
                             fr_elapsed,
                             total_frames_inferred / fr_elapsed,
                         )

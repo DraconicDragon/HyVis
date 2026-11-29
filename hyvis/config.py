@@ -906,6 +906,30 @@ class VideoConfig(StrictBaseModel):
         ),
         examples=[32],
     )
+    deduplicate_frames: bool = Field(
+        default=True,
+        title="Deduplicate Near-Identical Frames",
+        description=(
+            "Drops visually redundant frames (static holds, loops, and uniform/keyframe overlaps) before "
+            "frame caching and GPU inference.\n"
+            "Compares downscaled RGB frames using both local tile spikes (small expressions/objects) "
+            "and global drift (camera pans/lighting shifts)."
+        ),
+    )
+    dedup_threshold: float = Field(
+        default=0.045,
+        ge=0.0,
+        le=0.5,
+        title="Deduplication Threshold",
+        description=(
+            "Maximum normalized visual difference (0.0 to 0.5) allowed for a frame to be considered a duplicate.\n"
+            "• Lower = stricter (keeps subtle movements/blinks).\n"
+            "• Higher = more aggressive (drops minor camera/lighting shifts).\n\n"
+            "A value higher than 0.05 is likely already too lenient for lineart content such as cartoon / anime.\n"
+            "For exclusively realistic/high fidelity content the threshold can be pushed to or even past 0.1."
+        ),
+        examples=[0.045],
+    )
     threshold_adjust_mode: ThresholdAdjustMode = Field(
         default="headroom",
         title="Threshold Adjustment Mode",
@@ -1050,6 +1074,9 @@ class VideoConfig(StrictBaseModel):
         if self.extract_keyframes:
             payload["extract_keyframes"] = True
             payload["max_keyframes"] = int(self.max_keyframes)
+        if self.deduplicate_frames:
+            payload["deduplicate_frames"] = True
+            payload["dedup_threshold"] = float(self.dedup_threshold)
         encoded = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
         return hashlib.sha256(encoded).hexdigest()[:16]
 

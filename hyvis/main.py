@@ -837,9 +837,7 @@ async def main() -> int:
         except HydrusError as exc:
             print(_c(f"\nERROR: Failed to set up preview page: {exc}", RED), file=sys.stderr)
             if args.yes:
-                print(
-                    _c("  Tip: You can pass --no-preview to skip previewing pages.", DIM), file=sys.stderr
-                )
+                print(_c("  Tip: You can pass --no-preview to skip previewing pages.", DIM), file=sys.stderr)
             logger.error("Failed to set up preview page: %s", exc)
             return 1
 
@@ -868,7 +866,8 @@ async def main() -> int:
     logger.info(
         "Effective settings | db=%s | cache_db=%s (cache_raw=%s, min_score=%.4f) | "
         "global_filter=(tlt=%s, offset=%.2f, default_thresh=%.2f, categories=%s) | "
-        "video=(enabled=%s, k=%.2f, min=%d, max=%d, sparse<%d, keyframes=%s/%d, fc_mode=%s, fc_fmt=%s)",
+        "video=(enabled=%s, k=%.2f, min=%d, max=%d, sparse<%d, keyframes=%s/%d, "
+        "dedup=%s(t=%.3f), thresh_adj=%s(%+.2f), fc_mode=%s, fc_fmt=%s)",
         db_path,
         cache_path,
         cfg.database.cache_raw_predictions,
@@ -884,6 +883,10 @@ async def main() -> int:
         cfg.video.sparse_below_frames,
         cfg.video.extract_keyframes,
         cfg.video.max_keyframes,
+        cfg.video.deduplicate_frames,
+        cfg.video.dedup_threshold,
+        cfg.video.threshold_adjust_mode,
+        cfg.video.threshold_adjust_value,
         cfg.video.frame_cache_mode,
         cfg.video.frame_cache_format,
     )
