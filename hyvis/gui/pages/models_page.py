@@ -495,15 +495,13 @@ class ModelsPage(BaseConfigPage):
 
     @staticmethod
     def _describe_model_source(raw: str) -> str:
-        if raw.startswith("local:"):
+        import vibe
+
+        if vibe.is_local_source(raw):
             local_part = raw.removeprefix("local:").strip()
             if not local_part:
                 return "Resolves locally to: (empty local path)"
             return f"Resolves locally to: {os.path.abspath(os.path.expanduser(local_part))}"
-        if any(raw.startswith(p) for p in ("/", "./", "../", "~", "\\")) or (
-            len(raw) >= 2 and raw[1] == ":" and raw[0].isalpha()
-        ):
-            return f"Resolves locally to: {os.path.abspath(os.path.expanduser(raw))}"
         return f"Resolves to Hugging Face repo: {raw}"
 
     @staticmethod
@@ -653,7 +651,7 @@ class ModelsPage(BaseConfigPage):
         is_fully_cached = cached_req == total_req
 
         # 1. Update 1-Line Status Label and Local Source Notice
-        is_local_source = bool(source and source.startswith("local:"))
+        is_local_source = vibe.is_local_source(source)
         missing_count = total_req - cached_req
         file_word = "file" if missing_count == 1 else "files"
         total_file_word = "file" if total_req == 1 else "files"
@@ -788,24 +786,28 @@ class ModelsPage(BaseConfigPage):
                 else:
                     self.download_summary_lbl.setText("All required files present on disk.")
             else:
-                if has_remote_estimates:
-                    self.download_summary_lbl.setText(f"Total to download: ~{_format_bytes(total_missing_bytes)}")
-                elif is_local_source:
+                if is_local_source:
                     self.download_summary_lbl.setText("Local folder mode (downloads disabled).")
+                elif has_remote_estimates:
+                    self.download_summary_lbl.setText(
+                        f"Total to download: ~{_format_bytes(total_missing_bytes)}. "
+                        "Files will be downloaded automatically."
+                    )
                 else:
-                    self.download_summary_lbl.setText("Download size unknown. Click 'Check Remote Sizes' to calculate.")
+                    self.download_summary_lbl.setText(
+                        "Download size unknown. Files will be downloaded automatically."
+                    )
 
     def _get_effective_repo_id(self, model_id: str, variant_id: str | None = None) -> str:
         """Resolve effective Hugging Face repo ID for size checking and metadata display."""
         src = self.source_picker.text().strip()
-        # If user entered an online custom repo (e.g. username/repo), query that custom repo
-        if src and not src.startswith("local:") and not any(src.startswith(p) for p in ("/", "./", "../", "~", "\\")):
-            return src
-
-        # Otherwise (empty or local: folder), return the expected variant repo from vibe
         try:
             import vibe
             from vibe.registry import model_registry
+
+            # If user entered an online custom repo, query that repo instead of the model default.
+            if src and not vibe.is_local_source(src):
+                return src.removeprefix("hf:")
 
             model_registry.ensure_discovered()
             plugin_cls = model_registry.get(model_id)

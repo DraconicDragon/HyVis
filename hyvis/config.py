@@ -1099,7 +1099,7 @@ class AppConfig(StrictBaseModel):
     output_filter: OutputFilterConfig = Field(
         ...,
         title="Output Filter",
-        description="Global settings for filtering, thresholding, and transforming tags before pushing to Hydrus.",
+        description="Settings for filtering, thresholding, and transforming tags before pushing to Hydrus.",
     )
     database: DatabaseConfig = Field(
         default_factory=DatabaseConfig,

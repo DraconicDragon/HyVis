@@ -59,7 +59,7 @@ _SYSTEM_PREDICATE_GROUPS: tuple[tuple[str, tuple[_PredicateEntry, ...]], ...] = 
         ),
     ),
     (
-        "Dimensions && File Size",
+        "Dimensions && File Size/Type",
         (
             "system:width > 1000",
             "system:width < 200",

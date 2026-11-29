@@ -217,7 +217,7 @@ For a comprehensive list of all configuration options, see the [Configuration Gu
 > HyVis attempts to automatically download required model files from HuggingFace to its cache (look up the default HuggingFace cache directory for your OS if you need to know that).  
 > You can customize `source` for each model in two ways:
 >
-> - **Existing local directory**: Prefix the path with `local:` (e.g. `source = "local:/path/to/model"`) to use files already on disk without any HuggingFace network requests.
+> - **Local directory**: Use an absolute path (e.g. `source = "/path/to/model_folder"`) or prefix a path with `local:` to load files from disk without HuggingFace network requests. Existing paths are detected as local automatically.
 > - **Advanced - Custom Hugging Face repo**: Provide a repository ID (e.g. `source = "username/my-custom-model"`) to download from an alternative repository or community fork.
 
 **Available example configs:**
