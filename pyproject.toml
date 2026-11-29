@@ -15,10 +15,9 @@ dependencies = [
     "tomli-w>=1.2.0",
     "pydantic>=2.4.0,<3",
     "av>=18.0.0",
+    # GUI
+    "PySide6-essentials>=6.9.3"
 ]
-
-[project.optional-dependencies]
-gui = ["PySide6-essentials>=6.9.0"]
 
 [project.scripts]
 hyvis = "hyvis.main:cli"
