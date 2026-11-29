@@ -54,8 +54,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--max-keyframes",
         type=int,
-        default=32,
-        help="Maximum keyframes extracted per video when --keyframes is set (default: 32).",
+        default=64,
+        help="Maximum keyframes extracted per video when --keyframes is set (default: 64).",
     )
     parser.add_argument(
         "--strategy",

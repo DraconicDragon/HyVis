@@ -884,19 +884,19 @@ class VideoConfig(StrictBaseModel):
         examples=[32],
     )
     extract_keyframes: bool = Field(
-        default=False,
+        default=True,
         title="Also Extract Keyframes",
         description=(
             "When enabled, also scans video containers for keyframe (I-frame) timestamps and extracts up to "
             "'max_keyframes' alongside uniform sampling.\n\n"
             "Notes & Limitations:\n"
-            "• Many videos force periodic keyframes (e.g. every ~2-5 seconds). "
+            "• Many videos force periodic keyframes (e.g. every few seconds). "
             "Scene changes may trigger keyframes but it is not guaranteed.\n"
             "• Automatically skipped on intra-only codecs (MJPEG, ProRes, FFV1, etc.) and animated images."
         ),
     )
     max_keyframes: int = Field(
-        default=32,
+        default=64,
         ge=1,
         le=7200,
         title="Max Keyframes Per Video",
@@ -904,7 +904,7 @@ class VideoConfig(StrictBaseModel):
             "Upper limit on keyframes extracted per video when keyframe extraction is enabled. "
             "If a video contains more keyframes than set value, they are evenly thinned across the keyframe list."
         ),
-        examples=[32],
+        examples=[64],
     )
     deduplicate_frames: bool = Field(
         default=True,

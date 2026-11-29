@@ -128,7 +128,7 @@ class VideoPage(BaseConfigPage):
             parent=self.sampling_card,
         )
         self.keyframes_card.setCheckable(True)
-        self.keyframes_card.setChecked(False)
+        self.keyframes_card.setChecked(True)
         self.keyframes_card.toggled.connect(self._on_keyframes_toggled)
 
         kf_outer = QVBoxLayout()
@@ -142,7 +142,7 @@ class VideoPage(BaseConfigPage):
         kf_outer.addLayout(kf_form)
 
         kf_note = SemanticLabel(
-            "Note: Many videos force periodic keyframes (e.g. every ~2-5 seconds). "
+            "Note: Many videos force periodic keyframes (e.g. every few seconds). "
             "Scene changes may trigger keyframes but it is not guaranteed. "
             "Keyframe extraction is skipped on intra-only codecs and animated images.",
             role=TextRole.SECONDARY,

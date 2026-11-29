@@ -256,8 +256,8 @@ When `enabled` is `false` (default), videos and multi-frame animations are skipp
 | `min_frames` | Integer | No | Minimum number of frames sampled per video/animation (`1` to `2048`, must be $\le$ `max_frames`; clamped to total frames if shorter). <br> Defaults to `4`. |
 | `max_frames` | Integer | No | Hard upper cap on frames sampled per video (`1` to `7200`) to keep processing time bounded on long videos. <br> Defaults to `128`. |
 | `sparse_below_frames` | Integer | No | Files with fewer total frames than this threshold (`1` to `2048`) use frame-count scaling instead of duration scaling. <br> Defaults to `32`. |
-| `extract_keyframes` | Boolean | No | When enabled, also scans video containers for keyframe (I-frame) timestamps and extracts up to `max_keyframes` alongside uniform sampling. Many videos force periodic keyframes (e.g. every ~2-5 seconds). Scene changes may trigger keyframes but it is not guaranteed. Skipped automatically on intra-only codecs and animated images. <br> Defaults to `false`. |
-| `max_keyframes` | Integer | No | Upper limit on keyframes extracted per video (`1` to `7200`) when `extract_keyframes` is enabled. Exceeding keyframes are evenly thinned across the keyframe list. <br> Defaults to `32`. |
+| `extract_keyframes` | Boolean | No | When enabled, also scans video containers for keyframe (I-frame) timestamps and extracts up to `max_keyframes` alongside uniform sampling. Many videos force periodic keyframes (e.g. every few seconds). Scene changes may trigger keyframes but it is not guaranteed. Skipped automatically on intra-only codecs and animated images. <br> Defaults to `true`. |
+| `max_keyframes` | Integer | No | Upper limit on keyframes extracted per video (`1` to `7200`) when `extract_keyframes` is enabled. Exceeding keyframes are evenly thinned across the keyframe list. <br> Defaults to `64`. |
 | `deduplicate_frames` | Boolean | No | Drops visually redundant frames before frame caching and inference, using local tile differences and global image drift. <br> Defaults to `true`. |
 | `dedup_threshold` | Float | No | Maximum normalized visual difference (`0.0` to `0.5`) allowed for frames to be considered duplicates. Lower values are stricter; higher values remove more minor changes. `0.05` is likely already too lenient for lineart content such as cartoon / anime. Purely realistic/high fidelity content seems to work well at or even above 0.1. <br> Defaults to `0.045`. |
 | `threshold_adjust_mode` | String | No | Formula used by `threshold_adjust_value` to modify resolved output thresholds for videos and animated images. Options: `"headroom"`, `"additive"`, `"multiplier"`.<br>• `"headroom"`: Positive `k` raises thresholds toward `1.0` via `T + (1 - T) * k`; negative `k` scales toward `0.0` via `T * (1 + k)`.<br>• `"additive"`: Adds a flat offset `T + k` (clamped to `[0.0, 1.0]`).<br>• `"multiplier"`: Scales proportionally via `T * (1 + k)` (clamped to `[0.0, 1.0]`). <br> Defaults to `"headroom"`. |
@@ -278,8 +278,8 @@ density_k = 2.0
 min_frames = 4
 max_frames = 128
 sparse_below_frames = 32
-extract_keyframes = false
-max_keyframes = 32
+extract_keyframes = true
+max_keyframes = 64
 deduplicate_frames = true
 dedup_threshold = 0.045
 threshold_adjust_mode = "headroom"
