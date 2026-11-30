@@ -1,6 +1,6 @@
 # HyVis - Hydrus Tagger
 
-HyVis is a vibecoded local autotagger for your [Hydrus client](https://hydrusnetwork.github.io/hydrus/) with a CLI and optional desktop GUI. It tags your media using AI tagging models and gives you plenty of options to filter the output.
+HyVis is a vibecoded local autotagger for your [Hydrus client](https://hydrusnetwork.github.io/hydrus/) with a CLI and desktop GUI. It tags your media using AI tagging models and gives you plenty of options to filter the output.
 
 HyVis reads files directly from your disk using paths retrieved from Hydrus, so it must run on the same machine (or have direct storage access) as your Hydrus client (files stored on a NAS or network share haven't been tested).
 
@@ -21,7 +21,7 @@ HyVis reads files directly from your disk using paths retrieved from Hydrus, so 
 
 ## Some Key Features
 
-- **Desktop GUI (**`hyvis-gui`**)**: Qt based UI to hopefully make the creation/editing of HyVis TOML config files more comfortable
+- **Desktop GUI (**`hyvis-gui`**)**: Qt-based UI to hopefully make the creation/editing of HyVis TOML config files more comfortable
 - **File Fetching**: Fetch files from Hydrus using [open pages](CONFIGURATION.md#hydruspage_queries) (practically WYSIWYG), [tag search queries](CONFIGURATION.md#hydrustag_queries), or by supplying `--extra-hash-file` (for [wd-e621-hydrus-tagger](https://github.com/Garbevoir/wd-e621-hydrus-tagger) compatibility)
 - **Client Previews**: [Preview](CONFIGURATION.md#hydruspreview) files that are about to be processed (or were rejected) in Hydrus before tagging begins
 - **Multi-Model Support**: Run [multiple models](CONFIGURATION.md#inferencemodels) sequentially with global or per-model filter overrides
@@ -75,6 +75,8 @@ HyVis reads files directly from your disk using paths retrieved from Hydrus, so 
 
 ### 2. Clone the Repository
 
+Open a terminal and enter the following:
+
 ```bash
 git clone https://github.com/DraconicDragon/HyVis.git
 cd HyVis
@@ -102,11 +104,7 @@ Activate the virtual environment:
 Install HyVis and its core dependencies:
 
 ```bash
-# Core CLI only
 pip install .
-
-# With Desktop GUI
-pip install ".[gui]"
 ```
 
 ### 5. Install an Inference Backend
@@ -176,14 +174,10 @@ pip install .
 ### Desktop Interface (GUI)
 
 You can launch the desktop configurator to visually create and edit HyVis configuration files. It also gives you a simple option to launch HyVis from the GUI.
-While the venv is activated enter the following:
+While the venv is activated, enter the following:
 
 ```bash
-# Without TOML
 hyvis-gui
-
-# With TOML, though usually not needed
-hyvis-gui path/to/config.toml
 ```
 
 Two things you may want to know about:
@@ -194,7 +188,7 @@ Two things you may want to know about:
 
 ### HyVis CLI
 
-You can run the HyVis CLI utility through `hyvis` by passing the path to your configured TOML file (or `--resume` to continue an unfinished run):
+You can run the HyVis CLI utility in an activated venv using the `hyvis` command by passing the path to your configured TOML file:
 
 ```bash
 hyvis path/to/config.toml
@@ -235,7 +229,7 @@ For a comprehensive list of all configuration options, see the [Configuration Gu
 
 ### Supported File Types and Models
 
-- For supported file types, please see [SUPPORTED_FILETYPES.md](SUPPORTED_FILETYPES.md)
+- For supported file types / MIME types, please see [SUPPORTED_FILETYPES.md](SUPPORTED_FILETYPES.md)
 - For supported and recommended models, please see [SUPPORTED_MODELS.md](SUPPORTED_MODELS.md)
 
 ## FAQ
@@ -246,4 +240,4 @@ Q: Hydrus executable manager compatibility?
 A: Uhhhhhhh, needs HyVis to have a daemon or such, which it doesn't right now. I will see when exe manager is finished (I don't think using HyVis through exe manager would be even remotely efficient but that's a separate matter)
 
 Q: Can I try models before starting a run/outside of HyVis as like a model preview thing?  
-A: No. I have something like a separate model preview module in mind for which I can add a button to hyvis-gui's models page, but that's about it. It may also be GUI only (no CLI/TUI), at first at least
+A: No. I have an idea for a separate model "tryout" window that can be launched from the GUI's models page. There may be no CLI version, at least not at first
