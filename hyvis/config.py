@@ -680,7 +680,7 @@ class ModelConfig(StrictBaseModel):
         default=1,
         ge=1,
         title="Batch Size",  # todo: add batch_method setting to force cpu to use true batching?
-        description="Number of files processed simultaneously in a single forward pass. Higher values increase memory usage. If device is CPU, batch_size is always 1.",
+        description="Number of files processed simultaneously in a single forward pass. Higher values require more memory but may increase GPU inference speed.\nIf device is CPU, batch_size is always 1.",
         examples=[1, 4],
     )
 

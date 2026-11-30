@@ -518,7 +518,7 @@ Global settings for running tag inference across your models.
 | `backend` | String / Null | No | Execution engine backend. Options: `"pytorch"`, `"onnx"`, `"auto"`. <br> Defaults to `null` (auto-detect). |
 | `device` | String | No | Hardware device to run inference on (e.g., `"auto"`, `"cuda"`/`"gpu"`, `"cpu"`). <br> Defaults to `"auto"`. |
 | `precision` | String | No | Numerical precision. Options: `"fp16"`, `"bf16"`, `"fp32"`, `"auto"`. Lower values use less memory. <br> Defaults to `"auto"`. |
-| `batch_size` | Integer | No | Number of files processed in a single batch (must be $\ge 1$). Higher values may speed up processing on GPU by a bit but require more memory. This setting can be ignored if running only on CPU. <br> Defaults to `1`. |
+| `batch_size` | Integer | No | Number of files processed in a single batch (must be $\ge 1$). Higher values require more memory but may increase GPU inference speed. This setting can be ignored if running only on CPU. <br> Defaults to `1`. |
 
 Each model block can also contain per-model overrides for tag processing and output targets:
 
