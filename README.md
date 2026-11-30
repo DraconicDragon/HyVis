@@ -204,6 +204,9 @@ HyVis uses TOML configuration files to define your Hydrus API connection, search
 
 To get started you can create a copy of one of the examples in the `config_examples/` directory and modify the copy to your liking (if you use the GUI then there's probably no need for this).
 
+> [!NOTE]
+> All configured models in a config run against the **same** set of queried files. If you want separate queries tied to specific models (e.g. Query A -> Model A, Query B -> Model B), use separate config files.
+
 For a comprehensive list of all configuration options, see the [Configuration Guide](CONFIGURATION.md). You may want to have this open while checking the example configs and editing/creating your own.
 
 > [!TIP]
