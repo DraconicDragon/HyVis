@@ -17,6 +17,20 @@ def hex_to_rgba(hex_code: str, alpha: float) -> str:
     return f"rgba({color.red()}, {color.green()}, {color.blue()}, {alpha:.3f})"
 
 
+def blend_colors(fg_hex: str, bg_hex: str, alpha: float) -> str:
+    """Alpha-blend `fg_hex` over opaque `bg_hex` and return a solid #RRGGBB hex string."""
+    fg = QColor(fg_hex)
+    bg = QColor(bg_hex)
+    if not fg.isValid() or not bg.isValid():
+        return fg_hex if fg.isValid() else "#808080"
+
+    a = max(0.0, min(1.0, float(alpha)))
+    r = round(fg.red() * a + bg.red() * (1.0 - a))
+    g = round(fg.green() * a + bg.green() * (1.0 - a))
+    b = round(fg.blue() * a + bg.blue() * (1.0 - a))
+    return QColor(r, g, b).name()
+
+
 def adjust_color_lightness(hex_code: str, factor: float) -> str:
     """Adjust the lightness of a hex color (factor > 1.0 brightens; < 1.0 darkens)."""
     color = QColor(hex_code)

@@ -85,9 +85,6 @@ QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal {{
 
 
 def _build_cards(t: ThemeTokens) -> str:
-    purple_wash = "rgba(168, 85, 247, 0.12)" if t.is_dark else "rgba(168, 85, 247, 0.09)"
-    purple_border = "rgba(168, 85, 247, 0.50)" if t.is_dark else "rgba(168, 85, 247, 0.40)"
-
     return f"""
 /* Custom Cards Base */
 SectionCard, TagSubsetCard, TagRuleCard {{
@@ -102,52 +99,52 @@ SectionCard[cardTheme="default"], TagRuleCard[cardTheme="default"] {{
     border-color: {t.border_subtle};
 }}
 SectionCard[cardTheme="info"], TagRuleCard[cardTheme="info"] {{
-    background-color: {t.status_info_wash};
+    background-color: {t.status_info_tint};
     border-color: {t.status_info_border};
 }}
 SectionCard[cardTheme="cyan"], TagRuleCard[cardTheme="cyan"] {{
-    background-color: {t.accent_wash};
+    background-color: {t.accent_tint};
     border-color: {t.accent_border};
 }}
 SectionCard[cardTheme="purple"], TagSubsetCard[cardTheme="purple"] {{
-    background-color: {purple_wash};
-    border-color: {purple_border};
+    background-color: {t.purple_tint};
+    border-color: {t.purple_border};
 }}
 SectionCard[cardTheme="success"], TagRuleCard[cardTheme="success"] {{
-    background-color: {t.status_success_wash};
+    background-color: {t.status_success_tint};
     border-color: {t.status_success_border};
 }}
 SectionCard[cardTheme="danger"], TagRuleCard[cardTheme="danger"] {{
-    background-color: {t.status_danger_wash};
+    background-color: {t.status_danger_tint};
     border-color: {t.status_danger_border};
 }}
 SectionCard[cardTheme="warning"], TagRuleCard[cardTheme="warning"] {{
-    background-color: {t.status_warning_wash};
+    background-color: {t.status_warning_tint};
     border-color: {t.status_warning_border};
 }}
 
 /* Vivid Card Variants */
 SectionCard[cardTheme="info_vivid"] {{
-    background-color: {t.status_info_wash};
+    background-color: {t.status_info_tint};
     border: 1.5px solid {t.status_info};
 }}
 SectionCard[cardTheme="warning_vivid"] {{
-    background-color: {t.status_warning_wash};
+    background-color: {t.status_warning_tint};
     border: 1.5px solid {t.status_warning};
 }}
 SectionCard[cardTheme="danger_vivid"] {{
-    background-color: {t.status_danger_wash};
+    background-color: {t.status_danger_tint};
     border: 1.5px solid {t.status_danger};
 }}
 
 /* Card State Overrides */
 SectionCard[state="error"], TagSubsetCard[state="error"], TagRuleCard[state="error"] {{
     border: 1.5px solid {t.status_danger};
-    background-color: {t.status_danger_wash};
+    background-color: {t.status_danger_tint};
 }}
 SectionCard[state="overridden"], TagSubsetCard[state="overridden"], TagRuleCard[state="overridden"] {{
     border: 1.5px solid {t.status_info};
-    background-color: {t.status_info_wash};
+    background-color: {t.status_info_tint};
 }}
 """
 
@@ -160,83 +157,136 @@ SectionCard[state="overridden"], TagSubsetCard[state="overridden"], TagRuleCard[
 
 def _build_buttons(t: ThemeTokens) -> str:
     return f"""
-QPushButton[btnVariant] {{
+AppButton {{
+    border: 1px solid transparent;
     border-radius: {t.radius_sm}px;
-    font-weight: 500;
 }}
-QPushButton[btnSize="sm"] {{
-    padding: 3px 8px;
-    font-size: 12px;
-}}
-QPushButton[btnSize="md"] {{
-    padding: 6px 14px;
-    font-size: 13px;
-}}
-QPushButton[btnSize="lg"] {{
-    padding: 10px 20px;
-    font-size: 14px;
-    font-weight: 600;
+AppButton:focus {{
+    outline: none;
 }}
 
+/* Sizes */
+AppButton[btnSize="xs"] {{
+    padding: 1.5px 4px;
+    border-radius: {t.radius_xs}px;
+}}
+AppButton[btnSize="sm"] {{
+    padding: 3px 8px;
+    border-radius: {t.radius_xs}px;
+}}
+AppButton[btnSize="md"] {{
+    padding: 6px 14px;
+    border-radius: {t.radius_sm}px;
+}}
+AppButton[btnSize="lg"] {{
+    padding: 10px 20px;
+    border-radius: {t.radius_md}px;
+}}
+
+/* Compact Square Padding for Icon-Only Buttons */
+AppButton[iconOnly="true"][btnSize="sm"] {{ padding: 4px; }}
+AppButton[iconOnly="true"][btnSize="md"] {{ padding: 6px; }}
+AppButton[iconOnly="true"][btnSize="lg"] {{ padding: 8px; }}
+
 /* Style Variants */
-QPushButton[btnVariant="default"] {{
-    background-color: {t.bg_subtle_hover};
+AppButton[btnVariant="default"] {{
+    background-color: {t.bg_control};
     border: 1px solid {t.border_default};
     color: {t.text_primary};
 }}
-QPushButton[btnVariant="default"]:hover {{
-    background-color: {t.border_subtle};
-    border-color: {t.border_strong};
+AppButton[btnVariant="default"]:focus {{
+    border-color: {t.accent_border};
 }}
-QPushButton[btnVariant="default"]:pressed {{
-    background-color: {t.border_default};
+AppButton[btnVariant="default"]:hover {{
+    border-color: {t.accent};
+}}
+AppButton[btnVariant="default"]:pressed {{
+    background-color: {t.accent_tint_strong};
+    border-color: {t.accent};
 }}
 
-QPushButton[btnVariant="primary"] {{
+AppButton[btnVariant="primary"] {{
     background-color: {t.accent};
     border: 1px solid {t.accent};
     color: {t.text_on_accent};
 }}
-QPushButton[btnVariant="primary"]:hover {{
+AppButton[btnVariant="primary"]:focus {{
+    border-color: {t.text_primary};
+}}
+AppButton[btnVariant="primary"]:hover {{
     background-color: {t.accent_hover};
     border-color: {t.accent_hover};
 }}
-QPushButton[btnVariant="primary"]:pressed {{
+AppButton[btnVariant="primary"]:pressed {{
     background-color: {t.accent_pressed};
+    border-color: {t.accent_pressed};
 }}
 
-QPushButton[btnVariant="ghost"] {{
+AppButton[btnVariant="ghost"] {{
     background-color: transparent;
-    border: none;
+    border: 1px solid transparent;
     color: {t.text_secondary};
 }}
-QPushButton[btnVariant="ghost"]:hover {{
-    background-color: {t.bg_subtle_hover};
+AppButton[btnVariant="ghost"]:focus {{
+    border-color: {t.accent_border};
+}}
+AppButton[btnVariant="ghost"]:hover {{
+    border-color: {t.accent};
     color: {t.text_primary};
 }}
-QPushButton[btnVariant="ghost"]:pressed {{
-    background-color: {t.border_subtle};
+AppButton[btnVariant="ghost"]:pressed {{
+    background-color: {t.accent_tint_strong};
+    border-color: {t.accent};
 }}
 
-QPushButton[btnVariant="danger"] {{
-    background-color: {t.status_danger_wash};
+AppButton[btnVariant="danger"] {{
+    background-color: {t.status_danger_tint};
     border: 1px solid {t.status_danger_border};
     color: {t.status_danger};
 }}
-QPushButton[btnVariant="danger"]:hover {{
+AppButton[btnVariant="danger"]:focus {{
+    border-color: {t.status_danger};
+}}
+AppButton[btnVariant="danger"]:hover {{
+    background-color: {t.status_danger_tint_hover};
+    border-color: {t.status_danger};
+}}
+AppButton[btnVariant="danger"]:pressed {{
     background-color: {t.status_danger};
     border-color: {t.status_danger};
     color: {t.text_on_accent};
 }}
-QPushButton[btnVariant="danger_ghost"] {{
+
+AppButton[btnVariant="danger_ghost"] {{
     background-color: transparent;
-    border: 1px solid {t.border_default};
+    border: 1px solid {t.status_danger_border};
     color: {t.text_muted};
 }}
-QPushButton[btnVariant="danger_ghost"]:hover {{
-    background-color: {t.status_danger_wash};
+AppButton[btnVariant="danger_ghost"]:focus {{
+    border-color: {t.status_danger_border};
+}}
+AppButton[btnVariant="danger_ghost"]:hover {{
+    background-color: {t.status_danger_tint_hover};
     border-color: {t.status_danger};
     color: {t.status_danger};
+}}
+AppButton[btnVariant="danger_ghost"]:pressed {{
+    background-color: {t.status_danger};
+    border-color: {t.status_danger};
+    color: {t.text_on_accent};
+}}
+
+/* Disabled AppButton Overrides */
+AppButton[btnVariant]:disabled {{
+    background-color: {t.bg_control};
+    border-color: {t.border_subtle};
+    color: {t.text_disabled};
+}}
+AppButton[btnVariant="ghost"]:disabled,
+AppButton[btnVariant="danger_ghost"]:disabled {{
+    background-color: transparent;
+    border-color: transparent;
+    color: {t.text_disabled};
 }}
 """
 
@@ -255,8 +305,7 @@ QLabel:disabled,
 QLineEdit:disabled,
 QComboBox:disabled,
 QAbstractSpinBox:disabled,
-QPushButton:disabled,
-QPushButton[btnVariant]:disabled {{
+QPushButton:disabled {{
     color: {t.text_disabled};
 }}
 
@@ -271,10 +320,10 @@ QListWidget[state="overridden"],
 QTableWidget[state="overridden"],
 AutoResizingTableWidget[state="overridden"] {{
     border: 1.5px solid {t.status_info};
-    background-color: {t.status_info_wash};
+    background-color: {t.status_info_tint};
 }}
 QAbstractSpinBox[state="overridden"] QLineEdit {{
-    background-color: {t.status_info_wash};
+    background-color: {t.status_info_tint};
 }}
 
 /* Checkbox Overridden & Error States */
@@ -284,7 +333,7 @@ QCheckBox[state="error"] {{
 }}
 QCheckBox[state="error"]::indicator {{
     border: 1.5px solid {t.status_danger};
-    background-color: {t.status_danger_wash};
+    background-color: {t.status_danger_tint};
 }}
 
 QCheckBox[state="overridden"] {{
@@ -293,7 +342,7 @@ QCheckBox[state="overridden"] {{
 }}
 QCheckBox[state="overridden"]::indicator {{
     border: 1.5px solid {t.status_info};
-    background-color: {t.status_info_wash};
+    background-color: {t.status_info_tint};
 }}
 
 /* Semantic Text Roles */
@@ -342,8 +391,8 @@ QListWidget#sidebar::item:hover {{
     color: {t.text_primary};
 }}
 QListWidget#sidebar::item:selected {{
-    background-color: {t.accent_wash};
-    border: 1px solid {t.accent_border};
+    background-color: {t.accent_tint_strong};
+    border: 1px solid {t.accent};
     color: {t.text_primary};
     font-weight: 600;
 }}
@@ -352,16 +401,6 @@ QListWidget#sidebar::item:selected {{
 QFrame#issues_panel {{
     background-color: {t.bg_surface};
     border-top: 1px solid {t.border_default};
-}}
-QPushButton#close_issues_btn {{
-    border: none;
-    color: {t.text_muted};
-    font-weight: bold;
-    border-radius: 3px;
-}}
-QPushButton#close_issues_btn:hover {{
-    color: {t.text_primary};
-    background-color: {t.bg_subtle_hover};
 }}
 QListWidget#issues_list {{
     background: transparent;
@@ -376,33 +415,41 @@ QListWidget#issues_list::item {{
     border-radius: {t.radius_sm}px;
 }}
 QListWidget#issues_list::item:hover {{
-    background-color: {t.status_danger_wash};
+    background-color: {t.status_danger_tint};
     color: {t.text_primary};
 }}
 QListWidget#issues_list::item:selected {{
-    background-color: {t.status_danger_wash};
+    background-color: {t.status_danger_tint};
     color: {t.text_primary};
 }}
 
 /* Bottom Status Button */
-QPushButton#status_btn {{
-    background: transparent;
-    border: none;
+AppButton#status_btn {{
+    background-color: transparent;
+    border: 1px solid transparent;
+    padding: 6px 8px; /* same size as MD */
     text-align: left;
-    padding: 4px 8px;
-    border-radius: {t.radius_sm}px;
     color: {t.status_success};
     font-weight: normal;
 }}
-QPushButton#status_btn:hover {{
-    background-color: {t.status_success_wash};
+AppButton#status_btn:hover {{
+    background-color: {t.status_success_tint};
+    border-color: {t.status_success_tint};
 }}
-QPushButton#status_btn[state="error"] {{
+AppButton#status_btn:pressed {{
+    background-color: {t.status_success_border};
+    border-color: {t.status_success_border};
+}}
+AppButton#status_btn[state="error"] {{
     color: {t.status_danger};
     font-weight: 600;
 }}
-QPushButton#status_btn[state="error"]:hover {{
-    background-color: {t.status_danger_wash};
+AppButton#status_btn[state="error"]:hover {{
+    background-color: {t.status_danger_tint};
+    border-color: {t.status_danger_tint};
+}}
+AppButton#status_btn[state="error"]:pressed {{
+    background-color: {t.status_danger_tint_hover};
 }}
 
 /* Launch Dialog Command Text Box & Dialog Tips */
@@ -423,7 +470,6 @@ QLabel#dialog_tip {{
 
 
 # endregion
-
 
 # region Master Compiler
 

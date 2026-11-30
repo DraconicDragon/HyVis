@@ -11,8 +11,8 @@ from PySide6.QtGui import QColor, QPalette
 
 from hyvis.gui.theme.colors import (
     adjust_color_lightness,
+    blend_colors,
     get_system_accent_color,
-    hex_to_rgba,
     is_palette_dark,
 )
 
@@ -65,6 +65,7 @@ class TextRole(StrEnum):
 
 
 class ButtonSize(StrEnum):
+    XS = "xs"
     SM = "sm"
     MD = "md"
     LG = "lg"
@@ -80,15 +81,17 @@ class ButtonSize(StrEnum):
 class ThemeTokens:
     is_dark: bool
 
-    # Surfaces
+    # Surfaces & Controls (opaque hex to avoid double-alpha artifacts on rounded corners)
+    bg_window: str
     bg_surface: str
     bg_subtle_hover: str
+    bg_control: str
+    bg_control_hover: str
+    bg_control_pressed: str
 
-    # Borders & Dividers
+    # Borders
     border_subtle: str
     border_default: str
-    border_strong: str
-    divider: str
 
     # Text
     text_primary: str
@@ -101,25 +104,31 @@ class ThemeTokens:
     accent: str
     accent_hover: str
     accent_pressed: str
-    accent_wash: str
+    accent_tint: str
+    accent_tint_strong: str
     accent_border: str
 
     # Semantic Statuses
     status_success: str
-    status_success_wash: str
+    status_success_tint: str
     status_success_border: str
 
     status_warning: str
-    status_warning_wash: str
+    status_warning_tint: str
     status_warning_border: str
 
     status_danger: str
-    status_danger_wash: str
+    status_danger_tint: str
+    status_danger_tint_hover: str
     status_danger_border: str
 
     status_info: str
-    status_info_wash: str
+    status_info_tint: str
     status_info_border: str
+
+    # Purple Card Accent
+    purple_tint: str
+    purple_border: str
 
     # Scrollbars
     scrollbar_rail: str
@@ -127,6 +136,7 @@ class ThemeTokens:
     scrollbar_thumb_hover: str
 
     # Geometry
+    radius_xs: int = 2
     radius_sm: int = 4
     radius_md: int = 6
     radius_lg: int = 8
@@ -140,7 +150,6 @@ class ThemeTokens:
         text_color = palette.color(QPalette.ColorRole.WindowText).name()
         base_color = palette.color(QPalette.ColorRole.Base).name()
         window_color = palette.color(QPalette.ColorRole.Window).name()
-        mid_color = palette.color(QPalette.ColorRole.Mid).name()
 
         card_surface = adjust_color_lightness(window_color, 1.10) if dark else base_color
 
@@ -149,43 +158,53 @@ class ThemeTokens:
         warning_hex = "#fbbf24" if dark else "#d97706"
         danger_hex = "#f43f5e" if dark else "#e11d48"
         info_hex = "#38bdf8" if dark else "#0284c7"
+        purple_hex = "#a855f7"
 
         accent_color_obj = QColor(accent_hex)
         contrast_text = "#ffffff" if accent_color_obj.lightnessF() < 0.65 else "#000000"
 
+        # todo: accent color doesnt update light/dark mode on system theme switch
+        # there is related issue with this but just noting
+
         return cls(
             is_dark=dark,
+            bg_window=window_color,
             bg_surface=card_surface,
-            bg_subtle_hover=hex_to_rgba(text_color, 0.05),
-            border_subtle=hex_to_rgba(text_color, 0.10 if dark else 0.08),
-            border_default=hex_to_rgba(text_color, 0.18 if dark else 0.15),
-            border_strong=hex_to_rgba(text_color, 0.30 if dark else 0.25),
-            divider=mid_color if mid_color != window_color else hex_to_rgba(text_color, 0.12),
+            bg_subtle_hover=blend_colors(text_color, window_color, 0.06),
+            bg_control=blend_colors(text_color, card_surface, 0.07 if dark else 0.04),
+            bg_control_hover=blend_colors(text_color, card_surface, 0.12 if dark else 0.08),
+            bg_control_pressed=blend_colors(text_color, card_surface, 0.18 if dark else 0.13),
+            border_subtle=blend_colors(text_color, card_surface, 0.11 if dark else 0.19),
+            border_default=blend_colors(text_color, card_surface, 0.22 if dark else 0.42),
             text_primary=text_color,
-            text_secondary=hex_to_rgba(text_color, 0.75 if dark else 0.70),
-            text_muted=hex_to_rgba(text_color, 0.50),
-            text_disabled=hex_to_rgba(text_color, 0.4 if dark else 0.55),
+            text_secondary=blend_colors(text_color, window_color, 0.75 if dark else 0.70),
+            text_muted=blend_colors(text_color, window_color, 0.50),
+            text_disabled=blend_colors(text_color, window_color, 0.40 if dark else 0.50),
             text_on_accent=contrast_text,
             accent=accent_hex,
             accent_hover=adjust_color_lightness(accent_hex, 1.15 if dark else 0.90),
             accent_pressed=adjust_color_lightness(accent_hex, 0.85 if dark else 0.75),
-            accent_wash=hex_to_rgba(accent_hex, 0.15 if dark else 0.11),
-            accent_border=hex_to_rgba(accent_hex, 0.55 if dark else 0.45),
+            accent_tint=blend_colors(accent_hex, card_surface, 0.15 if dark else 0.11),
+            accent_tint_strong=blend_colors(accent_hex, window_color, 0.28 if dark else 0.20),
+            accent_border=blend_colors(accent_hex, card_surface, 0.70 if dark else 0.60),
             status_success=success_hex,
-            status_success_wash=hex_to_rgba(success_hex, 0.14 if dark else 0.10),
-            status_success_border=hex_to_rgba(success_hex, 0.50 if dark else 0.40),
+            status_success_tint=blend_colors(success_hex, card_surface, 0.14 if dark else 0.10),
+            status_success_border=blend_colors(success_hex, card_surface, 0.50 if dark else 0.40),
             status_warning=warning_hex,
-            status_warning_wash=hex_to_rgba(warning_hex, 0.14 if dark else 0.10),
-            status_warning_border=hex_to_rgba(warning_hex, 0.50 if dark else 0.40),
+            status_warning_tint=blend_colors(warning_hex, card_surface, 0.14 if dark else 0.10),
+            status_warning_border=blend_colors(warning_hex, card_surface, 0.50 if dark else 0.40),
             status_danger=danger_hex,
-            status_danger_wash=hex_to_rgba(danger_hex, 0.14 if dark else 0.10),
-            status_danger_border=hex_to_rgba(danger_hex, 0.50 if dark else 0.40),
+            status_danger_tint=blend_colors(danger_hex, card_surface, 0.14 if dark else 0.10),
+            status_danger_tint_hover=blend_colors(danger_hex, card_surface, 0.24 if dark else 0.18),
+            status_danger_border=blend_colors(danger_hex, card_surface, 0.50 if dark else 0.40),
             status_info=info_hex,
-            status_info_wash=hex_to_rgba(info_hex, 0.14 if dark else 0.10),
-            status_info_border=hex_to_rgba(info_hex, 0.50 if dark else 0.40),
-            scrollbar_rail="rgba(0, 0, 0, 0.25)" if dark else "rgba(0, 0, 0, 0.06)",
-            scrollbar_thumb="rgba(255, 255, 255, 0.20)" if dark else "rgba(0, 0, 0, 0.20)",
-            scrollbar_thumb_hover="rgba(255, 255, 255, 0.35)" if dark else "rgba(0, 0, 0, 0.35)",
+            status_info_tint=blend_colors(info_hex, card_surface, 0.14 if dark else 0.10),
+            status_info_border=blend_colors(info_hex, card_surface, 0.50 if dark else 0.40),
+            purple_tint=blend_colors(purple_hex, card_surface, 0.13 if dark else 0.09),
+            purple_border=blend_colors(purple_hex, card_surface, 0.50 if dark else 0.40),
+            scrollbar_rail=blend_colors("#000000", window_color, 0.25 if dark else 0.06),
+            scrollbar_thumb=blend_colors("#ffffff" if dark else "#000000", window_color, 0.20),
+            scrollbar_thumb_hover=blend_colors("#ffffff" if dark else "#000000", window_color, 0.35),
         )
 
 
