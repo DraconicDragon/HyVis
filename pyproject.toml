@@ -16,7 +16,8 @@ dependencies = [
     "pydantic>=2.4.0,<3",
     "av>=18.0.0",
     # GUI
-    "PySide6-essentials>=6.9.3"
+    "PySide6-essentials>=6.9.3",
+    "qtawesome>=1.4.2", # icons, fonts
 ]
 
 [project.scripts]
