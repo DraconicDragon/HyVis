@@ -4,21 +4,19 @@ about_dialog.py — About dialog displaying HyVis metadata and environment detai
 
 from __future__ import annotations
 
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
-    QApplication,
     QDialog,
     QFormLayout,
     QFrame,
     QHBoxLayout,
     QLabel,
-    QPushButton,
     QVBoxLayout,
     QWidget,
 )
 
-from hyvis.gui.base_widgets import Divider, SmoothScrollArea
-from hyvis.gui.theme import theme_manager
+from hyvis.gui.base_widgets import AppButton, CopyButton, Divider, SmoothScrollArea
+from hyvis.gui.theme import AppIcon, ButtonSize, make_icon, theme_manager
 from hyvis.system_info import format_system_info_text, get_system_info
 
 
@@ -53,14 +51,24 @@ class AboutDialog(QDialog):
         title_desc_lbl.setWordWrap(True)
         header_layout.addWidget(title_desc_lbl)
 
-        meta_lbl = QLabel(
+        repo_link_layout = QHBoxLayout()
+        repo_link_layout.setContentsMargins(0, 0, 0, 0)
+        repo_link_layout.setSpacing(4)
+
+        github_icon = QLabel(self)
+        github_icon.setPixmap(make_icon(AppIcon.GITHUB).pixmap(20, 20))
+        repo_link_layout.addWidget(github_icon)
+
+        repo_link = QLabel(
             f'<a href="https://github.com/DraconicDragon/HyVis" '
-            f'style="color: {theme_manager.current_tokens.status_info};">GitHub Repository</a> '
-            "&nbsp;|&nbsp; License: MIT",
+            f'style="color: {theme_manager.current_tokens.status_info};">GitHub Repository</a>',
             self,
         )
-        meta_lbl.setOpenExternalLinks(True)
-        header_layout.addWidget(meta_lbl)
+        repo_link.setOpenExternalLinks(True)
+        repo_link_layout.addWidget(repo_link)
+        repo_link_layout.addWidget(QLabel("| License: MIT", self))
+        repo_link_layout.addStretch(1)
+        header_layout.addLayout(repo_link_layout)
 
         root_layout.addLayout(header_layout)
 
@@ -100,17 +108,24 @@ class AboutDialog(QDialog):
 
         # 3. Action Buttons
         btn_row = QHBoxLayout()
-        btn_row.setContentsMargins(12, 12, 12, 12)
+        btn_row.setContentsMargins(8, 8, 8, 8)
         btn_row.setSpacing(8)
 
-        self.copy_btn = QPushButton("Copy Details", self)
-        self.copy_btn.setToolTip("Copy system and dependency information to clipboard")
-        self.copy_btn.clicked.connect(self._on_copy_details)
+        self.copy_btn = CopyButton(
+            "Copy Details",
+            format_system_info_text,
+            tooltip="Copy system and dependency information to clipboard",
+            parent=self,
+        )
         btn_row.addWidget(self.copy_btn)
 
         btn_row.addStretch(1)
 
-        self.close_btn = QPushButton("Close", self)
+        self.close_btn = AppButton(
+            "Close",
+            size=ButtonSize.MD,
+            parent=self,
+        )
         self.close_btn.setDefault(True)
         self.close_btn.clicked.connect(self.accept)
         btn_row.addWidget(self.close_btn)
@@ -162,9 +177,3 @@ class AboutDialog(QDialog):
 
         self.content_layout.addStretch(1)
 
-    def _on_copy_details(self) -> None:
-        """Copy the full plain-text environment report to clipboard."""
-        text = format_system_info_text()
-        QApplication.clipboard().setText(text)
-        self.copy_btn.setText("✓ Copied!")
-        QTimer.singleShot(1800, lambda: self.copy_btn.setText("Copy Details"))
