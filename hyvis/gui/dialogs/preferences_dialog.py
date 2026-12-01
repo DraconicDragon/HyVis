@@ -12,27 +12,24 @@ from PySide6.QtWidgets import (
     QComboBox,
     QDialog,
     QDoubleSpinBox,
-    QFileDialog,
     QFormLayout,
     QFrame,
     QHBoxLayout,
-    QLineEdit,
-    QPushButton,
     QScrollArea,
     QSpinBox,
     QVBoxLayout,
     QWidget,
 )
 
-from hyvis.gui.base_widgets import Divider, SmoothScrollArea
+from hyvis.gui.base_widgets import AppButton, Divider, SmoothScrollArea
 from hyvis.gui.settings import (
     GuiSettings,
     StartupBehavior,
     get_gui_settings,
     save_gui_settings,
 )
-from hyvis.gui.theme import ACCENT_PRESETS, BUILTIN_THEMES, theme_manager
-from hyvis.gui.widgets import SectionCard
+from hyvis.gui.theme import ACCENT_PRESETS, BUILTIN_THEMES, AppIcon, ButtonSize, theme_manager
+from hyvis.gui.widgets import PathPickerWidget, SectionCard
 
 
 def _make_swatch_icon(hex_color: str) -> QIcon:
@@ -68,7 +65,7 @@ class PreferencesDialog(QDialog):
         )
 
         self.setWindowTitle("Preferences")
-        self.resize(0, 570)
+        self.resize(0, 580)
         self.setModal(True)
         self.setWindowFlags(self.windowFlags() & ~Qt.WindowType.WindowContextHelpButtonHint)
 
@@ -108,21 +105,15 @@ class PreferencesDialog(QDialog):
         self.startup_combo.currentIndexChanged.connect(self._on_startup_behavior_changed)
         startup_layout.addRow("Startup Behavior:", self.startup_combo)
 
-        # Custom Preset File Row
-        preset_box = QWidget(container)
-        preset_row = QHBoxLayout(preset_box)
-        preset_row.setContentsMargins(0, 0, 0, 0)
-        preset_row.setSpacing(6)
-
-        self.preset_path_edit = QLineEdit(preset_box)
-        self.preset_path_edit.setPlaceholderText("Path to default .toml configuration...")
-        preset_row.addWidget(self.preset_path_edit, stretch=1)
-
-        self.browse_preset_btn = QPushButton("Browse...", preset_box)
-        self.browse_preset_btn.clicked.connect(self._on_browse_preset)
-        preset_row.addWidget(self.browse_preset_btn)
-
-        startup_layout.addRow("Default Preset:", preset_box)
+        self.preset_path_picker = PathPickerWidget(
+            mode="open_file",
+            dialog_title="Select Default Preset Configuration",
+            file_filter="TOML Files (*.toml);;All Files (*)",
+            empty_display="No default preset selected",
+            parent=container,
+        )
+        self.preset_path_picker.setPlaceholderText("Path to default .toml configuration...")
+        startup_layout.addRow("Default Preset:", self.preset_path_picker)
 
         self.auto_connect_chk = QCheckBox("Automatically connect to Hydrus when credentials exist", container)
         startup_layout.addRow("", self.auto_connect_chk)
@@ -216,16 +207,16 @@ class PreferencesDialog(QDialog):
 
         # Bottom Action Buttons
         btn_row = QHBoxLayout()
-        btn_row.setContentsMargins(12, 12, 12, 12)
+        btn_row.setContentsMargins(8, 8, 8, 8)
         btn_row.setSpacing(8)
 
-        btn_row.addStretch(1)
-
-        self.cancel_btn = QPushButton("Cancel", self)
+        self.cancel_btn = AppButton("Cancel", icon=AppIcon.CANCEL, size=ButtonSize.MD, parent=self)
         self.cancel_btn.clicked.connect(self.reject)
         btn_row.addWidget(self.cancel_btn)
 
-        self.save_btn = QPushButton("Save Preferences", self)
+        btn_row.addStretch(1)
+
+        self.save_btn = AppButton("Save Preferences", icon=AppIcon.FILE_SAVE, size=ButtonSize.MD, parent=self)
         self.save_btn.setDefault(True)
         self.save_btn.clicked.connect(self._on_save_clicked)
         btn_row.addWidget(self.save_btn)
@@ -237,7 +228,7 @@ class PreferencesDialog(QDialog):
         idx = self.startup_combo.findData(self.settings.startup_behavior)
         self.startup_combo.setCurrentIndex(max(idx, 0))
 
-        self.preset_path_edit.setText(self.settings.custom_preset_path or "")
+        self.preset_path_picker.setText(self.settings.custom_preset_path or "")
         self.auto_connect_chk.setChecked(self.settings.auto_connect_hydrus)
         self.backup_reminder_chk.setChecked(self.settings.prompt_backup_before_launch)
         self._on_startup_behavior_changed()
@@ -325,15 +316,7 @@ class PreferencesDialog(QDialog):
     def _on_startup_behavior_changed(self) -> None:
         behavior = self.startup_combo.currentData()
         is_custom = behavior == StartupBehavior.CUSTOM_PRESET
-        self.preset_path_edit.setEnabled(is_custom)
-        self.browse_preset_btn.setEnabled(is_custom)
-
-    def _on_browse_preset(self) -> None:
-        path, _ = QFileDialog.getOpenFileName(
-            self, "Select Default Preset Configuration", "", "TOML Files (*.toml);;All Files (*)"
-        )
-        if path:
-            self.preset_path_edit.setText(path)
+        self.preset_path_picker.setEnabled(is_custom)
 
     def _on_decimals_changed(self, decimals: int) -> None:
         """Keep step increment decimal resolution and minimum value synchronized without jagged residuals."""
@@ -347,7 +330,7 @@ class PreferencesDialog(QDialog):
     def _on_save_clicked(self) -> None:
         behavior = self.startup_combo.currentData() or StartupBehavior.TEMPLATE
         self.settings.startup_behavior = behavior
-        self.settings.custom_preset_path = self.preset_path_edit.text().strip() or None
+        self.settings.custom_preset_path = self.preset_path_picker.text().strip() or None
         self.settings.auto_connect_hydrus = self.auto_connect_chk.isChecked()
         self.settings.prompt_backup_before_launch = self.backup_reminder_chk.isChecked()
 
