@@ -6,8 +6,8 @@ from typing import Any
 from PySide6.QtCore import Signal
 from PySide6.QtWidgets import QComboBox, QHBoxLayout, QPushButton, QVBoxLayout, QWidget
 
-from hyvis.gui.base_widgets import SemanticLabel, SuggestionComboBox
-from hyvis.gui.theme import ButtonVariant, ThemeProperty
+from hyvis.gui.base_widgets import AppButton, SemanticLabel, SuggestionComboBox
+from hyvis.gui.theme import AppIcon, ButtonSize, ButtonVariant
 
 HYDRUS_BUILTIN_ALL_KNOWN_TAGS_KEY = "616c6c206b6e6f776e2074616773"
 
@@ -143,9 +143,12 @@ class BaseStackedEntityEditor(QWidget):
         combo.currentIndexChanged.connect(self._on_combo_changed)
         row_layout.addWidget(combo, stretch=1)
 
-        del_btn = QPushButton("✕", row_widget)
-        del_btn.setProperty(ThemeProperty.BTN_VARIANT, ButtonVariant.DANGER_GHOST)
-        del_btn.setFixedWidth(28)
+        del_btn = AppButton(
+            icon=AppIcon.CLOSE,
+            variant=ButtonVariant.DANGER_GHOST,
+            size=ButtonSize.SM,
+            parent=row_widget,
+        )
         del_btn.setToolTip("Remove this entry")
         del_btn.setStyleSheet("font-weight: bold;")
         del_btn.clicked.connect(lambda: self._on_remove_row(row_widget))

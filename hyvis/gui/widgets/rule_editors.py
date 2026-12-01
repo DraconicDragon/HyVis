@@ -16,8 +16,17 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from hyvis.gui.base_widgets import SemanticLabel
-from hyvis.gui.theme import AutoRepolishMixin, ButtonVariant, CardTheme, TextRole, ThemeProperty, WidgetState
+from hyvis.gui.base_widgets import AppButton, SemanticLabel
+from hyvis.gui.theme import (
+    AppIcon,
+    AutoRepolishMixin,
+    ButtonSize,
+    ButtonVariant,
+    CardTheme,
+    TextRole,
+    ThemeProperty,
+    WidgetState,
+)
 from hyvis.gui.widgets.entity_editors import HYDRUS_BUILTIN_ALL_KNOWN_TAGS_KEY
 from hyvis.gui.widgets.list_editors import StringListEditor
 
@@ -53,12 +62,14 @@ class TagSubsetCard(AutoRepolishMixin, QFrame):
 
         header_layout.addStretch(1)
 
-        self.del_btn = QPushButton("✕", self)
-        self.del_btn.setProperty(ThemeProperty.BTN_VARIANT, ButtonVariant.DANGER_GHOST)
-        self.del_btn.setFixedWidth(26)
+        self.del_btn = AppButton(
+            icon=AppIcon.CLOSE,
+            variant=ButtonVariant.DANGER_GHOST,
+            size=ButtonSize.XS,
+            parent=self,
+        )
         self.del_btn.setToolTip("Remove this subset group")
         self.del_btn.setStyleSheet("font-weight: bold;")
-        self.del_btn.clicked.connect(self.delete_requested.emit)
         header_layout.addWidget(self.del_btn)
 
         card_layout.addLayout(header_layout)
@@ -270,9 +281,12 @@ class TagRuleCard(AutoRepolishMixin, QFrame):
 
         header_layout.addStretch(1)
 
-        self.del_btn = QPushButton("✕", self)
-        self.del_btn.setProperty(ThemeProperty.BTN_VARIANT, ButtonVariant.DANGER_GHOST)
-        self.del_btn.setFixedWidth(26)
+        self.del_btn = AppButton(
+            icon=AppIcon.CLOSE,
+            variant=ButtonVariant.DANGER_GHOST,
+            size=ButtonSize.XS,
+            parent=self,
+        )
         self.del_btn.setToolTip("Remove this rule")
         self.del_btn.setStyleSheet("font-weight: bold;")
         self.del_btn.clicked.connect(self.delete_requested.emit)
