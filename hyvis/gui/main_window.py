@@ -48,7 +48,10 @@ from hyvis.gui.base_widgets import AppButton, CopyButton, Divider, install_smoot
 from hyvis.gui.devtools import DevToolsStrip
 from hyvis.gui.dialogs import (
     AboutDialog,
+    AppMessageDialog,
     LaunchDialog,
+    MessageButton,
+    MessageIcon,
     PreferencesDialog,
     UnsavedChangesAction,
     UnsavedChangesDialog,
@@ -682,7 +685,7 @@ class MainWindow(ThemeSubscriberMixin, QMainWindow):
 
         file_path = Path(path_str)
         if not file_path.is_file():
-            QMessageBox.warning(
+            AppMessageDialog.warning(
                 self,
                 "File Not Found",
                 f"The file '{file_path.name}' no longer exists at:\n{file_path}",
@@ -696,7 +699,7 @@ class MainWindow(ThemeSubscriberMixin, QMainWindow):
         if ok:
             self._record_recent_file(file_path)
         elif err:
-            QMessageBox.critical(
+            AppMessageDialog.critical(
                 self,
                 "Failed to Open Configuration",
                 f"Could not read or parse '{file_path.name}':\n\n{err}",
@@ -734,7 +737,7 @@ class MainWindow(ThemeSubscriberMixin, QMainWindow):
     def _simulate_crash(self) -> None:
         """Persist the editor snapshot and terminate without normal Qt shutdown."""
         if not save_session_tmp(self._gather_config_dict()):
-            QMessageBox.warning(
+            AppMessageDialog.warning(
                 self,
                 "Could Not Save Recovery Data",
                 "The session recovery file could not be written, so the simulated crash was cancelled.",
@@ -938,7 +941,7 @@ class MainWindow(ThemeSubscriberMixin, QMainWindow):
         key = self.hydrus_page.api_key_edit.text().strip()
 
         if not url or not key:
-            QMessageBox.warning(
+            AppMessageDialog.warning(
                 self,
                 "Missing Credentials",
                 "Please enter a valid Hydrus API URL and API Key on the Hydrus page before connecting.",
@@ -992,20 +995,19 @@ class MainWindow(ThemeSubscriberMixin, QMainWindow):
 
             # Only show modal error dialog if user explicitly clicked Connect/Retry
             if was_manual:
-                msg_box = QMessageBox(self)
-                msg_box.setIcon(QMessageBox.Icon.Warning)
-                msg_box.setWindowTitle("Hydrus Connection Failed")
-                msg_box.setText("Could not connect to the Hydrus Client API.")
-                msg_box.setInformativeText(
-                    "Suggestions:\n"
-                    "  • Verify that your Hydrus client is running.\n"
-                    "  • Check that the Client API is enabled (services -> manage services -> client api).\n"
-                    "  • Verify the API URL and port match your Hydrus settings.\n"
-                    "  • Ensure your API key is authorized with read and write permissions."
+                AppMessageDialog.warning(
+                    self,
+                    "Hydrus Connection Failed",
+                    "Could not connect to the Hydrus Client API.",
+                    informative_text=(
+                        "Suggestions:\n"
+                        "  • Verify that your Hydrus client is running.\n"
+                        "  • Check that the Client API is enabled (services -> manage services -> client api).\n"
+                        "  • Verify the API URL and port match your Hydrus settings.\n"
+                        "  • Ensure your API key is authorized with read and write permissions."
+                    ),
+                    detailed_text=info,
                 )
-                msg_box.setDetailedText(info)
-                msg_box.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-                msg_box.exec()
 
         else:  # offline
             self._manual_connect_requested = False
@@ -1050,7 +1052,7 @@ class MainWindow(ThemeSubscriberMixin, QMainWindow):
             if ok:
                 self._record_recent_file(file_path)
             elif err:
-                QMessageBox.critical(
+                AppMessageDialog.critical(
                     self,
                     "Failed to Open Configuration",
                     f"Could not read or parse '{Path(file_path).name}':\n\n{err}",
@@ -1106,13 +1108,12 @@ class MainWindow(ThemeSubscriberMixin, QMainWindow):
             return False
 
     def _show_save_error(self, exc: Exception) -> None:
-        msg_box = QMessageBox(self)
-        msg_box.setIcon(QMessageBox.Icon.Critical)
-        msg_box.setWindowTitle("Failed to Save Configuration")
-        msg_box.setText("An error occurred while serializing or saving the configuration file.")
-        msg_box.setDetailedText(str(exc))
-        msg_box.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        msg_box.exec()
+        AppMessageDialog.critical(
+            self,
+            "Failed to Save Configuration",
+            "An error occurred while serializing or saving the configuration file.",
+            detailed_text=str(exc),
+        )
 
     def _prompt_unsaved_changes(
         self,
@@ -1153,18 +1154,33 @@ class MainWindow(ThemeSubscriberMixin, QMainWindow):
             return
 
         tmp_path = get_session_tmp_path()
-        msg_box = QMessageBox(self)
-        msg_box.setWindowTitle("Restore Unsaved Session")
-        msg_box.setIcon(QMessageBox.Icon.Question)
-        msg_box.setText("HyVis found an unsaved session from a previous run.")
-        msg_box.setInformativeText("Would you like to restore where you left off, or discard those changes?")
+        dlg = AppMessageDialog(
+            "Restore Unsaved Session",
+            "HyVis found an unsaved session from a previous run.",
+            informative_text="Would you like to restore where you left off, or discard those changes?",
+            icon=MessageIcon.QUESTION,
+            buttons=[
+                MessageButton(
+                    "discard",
+                    "Discard",
+                    icon=AppIcon.DELETE,
+                    variant=ButtonVariant.DANGER_GHOST,
+                    align_left=True,
+                ),
+                MessageButton(
+                    "restore",
+                    "Restore Session",
+                    icon=AppIcon.CHECK,
+                    variant=ButtonVariant.PRIMARY,
+                    default=True,
+                ),
+            ],
+            cancel_id="discard",
+            parent=self,
+        )
+        dlg.exec()
 
-        restore_btn = msg_box.addButton("Restore Session", QMessageBox.ButtonRole.AcceptRole)
-        msg_box.addButton("Discard", QMessageBox.ButtonRole.DestructiveRole)
-        msg_box.setDefaultButton(restore_btn)
-        msg_box.exec()
-
-        if msg_box.clickedButton() == restore_btn:
+        if dlg.clicked_id == "restore":
             ok, err = self.state.load_from_file(tmp_path)
             if ok:
                 # Re-link original file path if known from last session
@@ -1177,14 +1193,14 @@ class MainWindow(ThemeSubscriberMixin, QMainWindow):
                 self.state.set_dirty(True)
                 self._update_title()
             else:
-                QMessageBox.warning(self, "Recovery Failed", f"Could not restore session: {err}")
+                AppMessageDialog.warning(self, "Recovery Failed", f"Could not restore session: {err}")
                 delete_session_tmp()
         else:
             delete_session_tmp()
 
     def _get_cli_command_to_copy(self) -> str | None:
         if self.state.current_path is None:
-            QMessageBox.information(
+            AppMessageDialog.information(
                 self, "Save Required", "Please save your configuration file first to generate the CLI command."
             )
             return None

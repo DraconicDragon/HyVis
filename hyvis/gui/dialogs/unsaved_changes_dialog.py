@@ -7,18 +7,10 @@ from __future__ import annotations
 from enum import StrEnum
 from pathlib import Path
 
-from PySide6.QtCore import Qt
-from PySide6.QtWidgets import (
-    QDialog,
-    QHBoxLayout,
-    QLabel,
-    QStyle,
-    QVBoxLayout,
-    QWidget,
-)
+from PySide6.QtWidgets import QWidget
 
-from hyvis.gui.base_widgets import AppButton
-from hyvis.gui.theme import AppIcon, ButtonSize, ButtonVariant
+from hyvis.gui.dialogs.message_dialog import AppMessageDialog, MessageButton, MessageIcon
+from hyvis.gui.theme import AppIcon, ButtonVariant
 
 
 class UnsavedChangesAction(StrEnum):
@@ -28,7 +20,7 @@ class UnsavedChangesAction(StrEnum):
     CANCEL = "cancel"
 
 
-class UnsavedChangesDialog(QDialog):
+class UnsavedChangesDialog(AppMessageDialog):
     """
     Modal dialog prompting the user when unsaved changes exist.
     """
@@ -41,115 +33,63 @@ class UnsavedChangesDialog(QDialog):
         message: str | None = None,
         parent: QWidget | None = None,
     ) -> None:
-        super().__init__(parent)
-        self.action = UnsavedChangesAction.CANCEL
-        self._current_path = current_path
-        self._allow_discard = allow_discard
-        self._message = message
+        path_str = f"'{current_path.name}'" if current_path else "Untitled Configuration"
+        buttons: list[MessageButton] = []
 
-        self.setWindowTitle("Unsaved Changes")
-        self.setModal(True)
-        self.setWindowFlags(self.windowFlags() & ~Qt.WindowType.WindowContextHelpButtonHint)
-
-        self._setup_ui()
-
-    def _setup_ui(self) -> None:
-        style = self.style()
-
-        root = QVBoxLayout(self)
-        root.setContentsMargins(0, 0, 0, 0)
-        root.setSpacing(0)
-
-        # 1. Content row: Standard Question Icon + Text
-        content_row = QHBoxLayout()
-        content_row.setContentsMargins(12, 12, 12, 12)
-        content_row.setSpacing(14)
-
-        icon_lbl = QLabel(self)
-        icon_pix = style.standardIcon(QStyle.StandardPixmap.SP_MessageBoxQuestion).pixmap(48, 48)
-        icon_lbl.setPixmap(icon_pix)
-        icon_lbl.setAlignment(Qt.AlignmentFlag.AlignTop)
-        content_row.addWidget(icon_lbl)
-
-        text_layout = QVBoxLayout()
-        text_layout.setSpacing(4)
-        path_str = f"'{self._current_path.name}'" if self._current_path else "Untitled Configuration"
-        title_lbl = QLabel(f"The configuration {path_str} has unsaved changes.", self)
-        text_layout.addWidget(title_lbl)
-
-        info_lbl = QLabel(self._message or "What would you like to do before proceeding?", self)
-        text_layout.addWidget(info_lbl)
-
-        content_row.addLayout(text_layout)
-        root.addLayout(content_row)
-
-        # 2. Buttons row
-        btn_row = QHBoxLayout()
-        btn_row.setContentsMargins(10, 10, 10, 10)
-        btn_row.setSpacing(10)
-
-        # 2a. Left: Discard
-        if self._allow_discard:
-            discard_btn = AppButton(
-                "Discard",
-                icon=AppIcon.DELETE,
-                variant=ButtonVariant.DANGER_GHOST,
-                size=ButtonSize.MD,
-                parent=self,
+        if allow_discard:
+            buttons.append(
+                MessageButton(
+                    UnsavedChangesAction.DISCARD,
+                    "Discard",
+                    icon=AppIcon.DELETE,
+                    variant=ButtonVariant.DANGER_GHOST,
+                    align_left=True,
+                )
             )
-            discard_btn.clicked.connect(self._on_discard)
-            btn_row.addWidget(discard_btn)
 
-        # 2b. Middle: Space separating Discard from Save/Cancel
-        btn_row.addStretch(1)
-
-        # 2c. Right: Save As...
-        save_as_btn = AppButton(
-            "Save As...",
-            icon=AppIcon.FILE_SAVE_AS,
-            variant=ButtonVariant.DEFAULT,
-            size=ButtonSize.MD,
-            parent=self,
+        buttons.extend(
+            [
+                MessageButton(
+                    UnsavedChangesAction.SAVE_AS,
+                    "Save As...",
+                    icon=AppIcon.FILE_SAVE_AS,
+                    variant=ButtonVariant.DEFAULT,
+                ),
+                MessageButton(
+                    UnsavedChangesAction.SAVE,
+                    "Save",
+                    icon=AppIcon.FILE_SAVE,
+                    variant=ButtonVariant.DEFAULT,
+                ),
+                MessageButton(
+                    UnsavedChangesAction.CANCEL,
+                    "Cancel",
+                    icon=AppIcon.CANCEL,
+                    variant=ButtonVariant.DEFAULT,
+                    default=True,
+                ),
+            ]
         )
-        save_as_btn.clicked.connect(self._on_save_as)
-        btn_row.addWidget(save_as_btn)
 
-        # 2d. Right: Save (Default)
-        save_btn = AppButton(
-            "Save",
-            icon=AppIcon.FILE_SAVE,
-            variant=ButtonVariant.DEFAULT,
-            size=ButtonSize.MD,
-            parent=self,
+        super().__init__(
+            "Unsaved Changes",
+            f"The configuration {path_str} has unsaved changes.",
+            informative_text=message or "What would you like to do before proceeding?",
+            icon=MessageIcon.QUESTION,
+            buttons=buttons,
+            cancel_id=UnsavedChangesAction.CANCEL,
+            parent=parent,
         )
-        save_btn.clicked.connect(self._on_save)
-        btn_row.addWidget(save_btn)
 
-        # 2e. Far Right: Cancel
-        cancel_btn = AppButton(
-            "Cancel",
-            icon=AppIcon.CANCEL,
-            variant=ButtonVariant.DEFAULT,
-            size=ButtonSize.MD,
-            parent=self,
-        )
-        cancel_btn.setDefault(True)
-        cancel_btn.clicked.connect(self.reject)
-        btn_row.addWidget(cancel_btn)
-
-        root.addLayout(btn_row)
-
-    def _on_discard(self) -> None:
-        self.action = UnsavedChangesAction.DISCARD
-        self.accept()
-
-    def _on_save_as(self) -> None:
-        self.action = UnsavedChangesAction.SAVE_AS
-        self.accept()
-
-    def _on_save(self) -> None:
-        self.action = UnsavedChangesAction.SAVE
-        self.accept()
+    @property
+    def action(self) -> UnsavedChangesAction:
+        if self.clicked_id in (
+            UnsavedChangesAction.SAVE,
+            UnsavedChangesAction.SAVE_AS,
+            UnsavedChangesAction.DISCARD,
+        ):
+            return UnsavedChangesAction(self.clicked_id)
+        return UnsavedChangesAction.CANCEL
 
 
 def prompt_unsaved_changes(
