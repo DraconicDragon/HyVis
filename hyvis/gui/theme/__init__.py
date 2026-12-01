@@ -14,6 +14,7 @@ from hyvis.gui.theme.colors import (
     is_palette_dark,
 )
 from hyvis.gui.theme.compiler import render_surgical_stylesheet
+from hyvis.gui.theme.icons import AppIcon, button_icon_colors, make_icon
 from hyvis.gui.theme.manager import AutoRepolishMixin, ThemeManager, ThemeSubscriberMixin, theme_manager
 from hyvis.gui.theme.presets import ACCENT_PRESETS, BUILTIN_THEMES, ThemePreset
 from hyvis.gui.theme.tokens import (
@@ -49,6 +50,7 @@ class CheckBoxCursorFilter(QObject):
 __all__ = [
     "ACCENT_PRESETS",
     "BUILTIN_THEMES",
+    "AppIcon",
     "AutoRepolishMixin",
     "ButtonSize",
     "ButtonVariant",
@@ -63,9 +65,11 @@ __all__ = [
     "ThemeTokens",
     "WidgetState",
     "adjust_color_lightness",
+    "button_icon_colors",
     "get_system_accent_color",
     "hex_to_rgba",
     "is_palette_dark",
+    "make_icon",
     "render_surgical_stylesheet",
     "theme_manager",
 ]
