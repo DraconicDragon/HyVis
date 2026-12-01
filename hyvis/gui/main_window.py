@@ -13,7 +13,7 @@ from typing import Any
 
 from pydantic import ValidationError
 from PySide6.QtCore import QEvent, QObject, QPoint, Qt, QTimer
-from PySide6.QtGui import QAction, QIcon, QKeySequence, QMouseEvent
+from PySide6.QtGui import QAction, QKeySequence, QMouseEvent
 from PySide6.QtWidgets import (
     QApplication,
     QDialog,
@@ -27,11 +27,9 @@ from PySide6.QtWidgets import (
     QMenu,
     QMenuBar,
     QMessageBox,
-    QPushButton,
     QScrollArea,
     QSplitter,
     QStackedWidget,
-    QStyle,
     QVBoxLayout,
     QWidget,
 )
@@ -46,7 +44,7 @@ from hyvis.config import (
     OutputFilterConfig,
     VideoConfig,
 )
-from hyvis.gui.base_widgets import Divider, install_smooth_scroll
+from hyvis.gui.base_widgets import AppButton, Divider, install_smooth_scroll
 from hyvis.gui.devtools import DevToolsStrip
 from hyvis.gui.dialogs import (
     AboutDialog,
@@ -68,7 +66,15 @@ from hyvis.gui.settings import (
     save_session_tmp,
 )
 from hyvis.gui.state import _DEFAULT_CONFIG_DICT, ConfigState, ConnectionStatus
-from hyvis.gui.theme import ThemeProperty, ThemeSubscriberMixin, WidgetState
+from hyvis.gui.theme import (
+    AppIcon,
+    ButtonSize,
+    ButtonVariant,
+    ThemeProperty,
+    ThemeSubscriberMixin,
+    WidgetState,
+    make_icon,
+)
 
 
 class PageIndex(IntEnum):
@@ -287,76 +293,74 @@ class MainWindow(ThemeSubscriberMixin, QMainWindow):
 
     def _setup_menu_bar(self) -> None:
         menu_bar = self.menuBar()
-        style = self.style()
+        self._menu_icon_actions: list[tuple[QAction, AppIcon]] = []
 
         # --- File Menu ---
         file_menu = menu_bar.addMenu("&File")
 
         new_action = QAction("&New Config", self)
-        new_action.setIcon(QIcon.fromTheme("document-new", style.standardIcon(QStyle.StandardPixmap.SP_FileIcon)))
         new_action.setIconVisibleInMenu(True)
         new_action.setShortcut(QKeySequence.StandardKey.New)
         new_action.triggered.connect(self._on_new_config)
         file_menu.addAction(new_action)
+        self._menu_icon_actions.append((new_action, AppIcon.FILE_NEW))
 
         open_action = QAction("&Open Config...", self)
-        open_action.setIcon(
-            QIcon.fromTheme("document-open", style.standardIcon(QStyle.StandardPixmap.SP_DialogOpenButton))
-        )
         open_action.setIconVisibleInMenu(True)
         open_action.setShortcut(QKeySequence.StandardKey.Open)
         open_action.triggered.connect(self._on_open_config)
         file_menu.addAction(open_action)
+        self._menu_icon_actions.append((open_action, AppIcon.FILE_OPEN))
 
         # Dynamic Open Recent submenu
         self.recent_menu = file_menu.addMenu("Open &Recent")
+        self.recent_menu.menuAction().setIconVisibleInMenu(True)
+        self._menu_icon_actions.append((self.recent_menu.menuAction(), AppIcon.FILE_RECENT))
         self._rebuild_recent_menu()
 
         file_menu.addSeparator()
 
         save_action = QAction("&Save", self)
-        save_action.setIcon(
-            QIcon.fromTheme("document-save", style.standardIcon(QStyle.StandardPixmap.SP_DialogSaveButton))
-        )
         save_action.setIconVisibleInMenu(True)
         save_action.setShortcut(QKeySequence.StandardKey.Save)
         save_action.triggered.connect(self._on_save_config)
         file_menu.addAction(save_action)
+        self._menu_icon_actions.append((save_action, AppIcon.FILE_SAVE))
 
         save_as_action = QAction("Save &As...", self)
-        save_as_action.setIcon(
-            QIcon.fromTheme("document-save-as", style.standardIcon(QStyle.StandardPixmap.SP_DriveFDIcon))
-        )
         save_as_action.setIconVisibleInMenu(True)
         save_as_action.setShortcut(QKeySequence.StandardKey.SaveAs)
         save_as_action.triggered.connect(self._on_save_as_config)
         file_menu.addAction(save_as_action)
+        self._menu_icon_actions.append((save_as_action, AppIcon.FILE_SAVE_AS))
 
         file_menu.addSeparator()
 
         exit_action = QAction("E&xit", self)
-        exit_action.setIcon(
-            QIcon.fromTheme("application-exit", style.standardIcon(QStyle.StandardPixmap.SP_DialogCloseButton))
-        )
         exit_action.setIconVisibleInMenu(True)
         exit_action.setShortcut(QKeySequence.StandardKey.Quit)
         exit_action.triggered.connect(self.close)
         file_menu.addAction(exit_action)
+        self._menu_icon_actions.append((exit_action, AppIcon.EXIT))
 
         # --- Edit Menu ---
         edit_menu = menu_bar.addMenu("&Edit")
 
         pref_action = QAction("&Preferences...", self)
+        pref_action.setIconVisibleInMenu(True)
         pref_action.setShortcut(QKeySequence.StandardKey.Preferences)
         pref_action.triggered.connect(self._on_preferences)
         edit_menu.addAction(pref_action)
+        self._menu_icon_actions.append((pref_action, AppIcon.PREFERENCES))
 
         # --- Help Menu ---
         help_menu = menu_bar.addMenu("&Help")
 
         about_action = QAction("About &HyVis", self)
+        about_action.setIconVisibleInMenu(True)
         about_action.triggered.connect(self._on_about_hyvis)
         help_menu.addAction(about_action)
+        self._menu_icon_actions.append((about_action, AppIcon.ABOUT))
 
         help_menu.addSeparator()
 
@@ -376,7 +380,7 @@ class MainWindow(ThemeSubscriberMixin, QMainWindow):
         # 1. Top Global Bar (Header & Hydrus Status)
         self.top_bar_widget = QWidget(self)
         top_bar = QHBoxLayout(self.top_bar_widget)
-        top_bar.setContentsMargins(12, 10, 12, 10)
+        top_bar.setContentsMargins(12, 8, 8, 8)
         top_bar.setSpacing(10)
 
         self.app_title_label = QLabel(self.top_bar_widget)
@@ -390,7 +394,13 @@ class MainWindow(ThemeSubscriberMixin, QMainWindow):
         )
         top_bar.addWidget(self.conn_indicator)
 
-        self.sync_services_btn = QPushButton("Connect", self.top_bar_widget)
+        # Top bar Connect/Refresh button
+        self.sync_services_btn = AppButton(
+            "Connect",
+            variant=ButtonVariant.DEFAULT,
+            size=ButtonSize.MD,
+            parent=self.top_bar_widget,
+        )
         self.sync_services_btn.setToolTip("Connect to Hydrus Client API and fetch tag services")
         self.sync_services_btn.clicked.connect(self._on_sync_services)
         top_bar.addWidget(self.sync_services_btn)
@@ -492,10 +502,13 @@ class MainWindow(ThemeSubscriberMixin, QMainWindow):
         issues_header.addWidget(self.issues_title)
         issues_header.addStretch(1)
 
-        self.close_issues_btn = QPushButton("✕", self.issues_panel)
-        self.close_issues_btn.setObjectName("close_issues_btn")
-        self.close_issues_btn.setFixedWidth(24)
-        self.close_issues_btn.setFixedHeight(24)
+        # Issues panel close button
+        self.close_issues_btn = AppButton(
+            icon=AppIcon.CLOSE,
+            variant=ButtonVariant.GHOST,
+            size=ButtonSize.SM,
+            parent=self.issues_panel,
+        )
         self.close_issues_btn.setToolTip("Hide Issues Panel")
         self.close_issues_btn.clicked.connect(lambda: self.issues_panel.setVisible(False))
         issues_header.addWidget(self.close_issues_btn)
@@ -520,21 +533,32 @@ class MainWindow(ThemeSubscriberMixin, QMainWindow):
         root_layout.addWidget(bottom_bar_divider)
 
         bottom_bar = QHBoxLayout()
-        bottom_bar.setContentsMargins(12, 12, 12, 12)
-        bottom_bar.setSpacing(10)
+        bottom_bar.setContentsMargins(8, 8, 8, 8)
+        bottom_bar.setSpacing(8)
 
-        # Native-text button for issues toggle
-        self.status_btn = QPushButton(self)
+        # Bottom Action & Status Bar buttons
+        # NOTE: status_btn has exclusive QSS!
+        self.status_btn = AppButton(variant=ButtonVariant.GHOST, parent=self)
         self.status_btn.setObjectName("status_btn")
         self.status_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.status_btn.clicked.connect(self._toggle_issues_panel)
         bottom_bar.addWidget(self.status_btn, stretch=1)
 
-        self.copy_btn = QPushButton("Copy CLI Command", self)
+        self.copy_btn = AppButton(
+            "Copy CLI Command",
+            variant=ButtonVariant.DEFAULT,
+            size=ButtonSize.MD,
+            parent=self,
+        )
         self.copy_btn.clicked.connect(self._on_copy_command)
         bottom_bar.addWidget(self.copy_btn)
 
-        self.launch_btn = QPushButton("Launch in Terminal...", self)
+        self.launch_btn = AppButton(
+            "Launch in Terminal...",
+            variant=ButtonVariant.DEFAULT,
+            size=ButtonSize.MD,
+            parent=self,
+        )
         self.launch_btn.clicked.connect(self._on_launch_terminal)
         bottom_bar.addWidget(self.launch_btn)
 
@@ -560,6 +584,8 @@ class MainWindow(ThemeSubscriberMixin, QMainWindow):
             f"<span style='font-size: 24px; font-weight: 650; letter-spacing: 0.5px;'>HyVis</span> "
             f"<span style='color: {tokens.text_secondary}; font-size: 14px; font-weight: 450;'>{get_version()}</span>"
         )
+        for action, icon_name in self._menu_icon_actions:
+            action.setIcon(make_icon(icon_name, color=tokens.text_primary, color_disabled=tokens.text_disabled))
         self._style_status_button(self.issues_list.count() == 0)
         self._render_connection_indicator(self.state.connection_status, self.state.connection_info)
 
