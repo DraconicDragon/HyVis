@@ -17,9 +17,12 @@ class AppIcon(StrEnum):
     CLOSE = "mdi6.close"
     FILE_NEW = "mdi6.file-plus"
     FILE_OPEN = "mdi6.folder-open"
+    FILE_RECENT = "mdi6.history"
     FILE_SAVE = "mdi6.content-save"
     FILE_SAVE_AS = "mdi6.content-save-edit"
     EXIT = "mdi6.exit-to-app"
+    PREFERENCES = "mdi6.cog"
+    ABOUT = "mdi6.information-outline"
     DELETE = "mdi6.delete"
     CANCEL = "mdi6.cancel"
 
@@ -43,7 +46,7 @@ def make_icon(
     color: str | None = None,
     color_active: str | None = None,
     color_disabled: str | None = None,
-    scale_factor: float = 1.0,
+    scale_factor: float = 1.12,
 ) -> QIcon:
     """Create a theme-colored QIcon via qtawesome."""
     import qtawesome as qta
