@@ -167,19 +167,19 @@ AppButton:focus {{
 
 /* Sizes */
 AppButton[btnSize="xs"] {{
-    padding: 1.5px 4px;
+    padding: 1.5px 2px;
     border-radius: {t.radius_xs}px;
 }}
 AppButton[btnSize="sm"] {{
-    padding: 3px 8px;
+    padding: 3px 6px;
     border-radius: {t.radius_xs}px;
 }}
 AppButton[btnSize="md"] {{
-    padding: 6px 14px;
+    padding: 6px 8px;
     border-radius: {t.radius_sm}px;
 }}
 AppButton[btnSize="lg"] {{
-    padding: 10px 20px;
+    padding: 10px 12px;
     border-radius: {t.radius_md}px;
 }}
 
@@ -432,7 +432,6 @@ AppButton#status_btn {{
     padding: 6px 8px; /* same size as MD */
     text-align: left;
     color: {t.status_success};
-    font-weight: normal;
 }}
 AppButton#status_btn:hover {{
     background-color: {t.status_success_tint};
