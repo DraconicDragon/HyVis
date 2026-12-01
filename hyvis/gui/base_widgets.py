@@ -42,7 +42,7 @@ from hyvis.gui.theme import (
 
 
 class Divider(QFrame):
-    """A reusable QFrame divider with configurable shape, shadow, and stylesheet."""
+    """A reusable QFrame divider with configurable shape, shadow, and optional fixed thickness."""
 
     def __init__(
         self,
@@ -50,12 +50,18 @@ class Divider(QFrame):
         shape: QFrame.Shape = QFrame.Shape.HLine,
         *,
         shadow: QFrame.Shadow | None = None,
+        thickness: int | None = None,
     ) -> None:
         super().__init__(parent)
         self.setFrameShape(shape)
 
         if shadow is not None:
             self.setFrameShadow(shadow)
+        if thickness is not None:
+            if shape == QFrame.Shape.VLine:
+                self.setFixedWidth(thickness)
+            elif shape == QFrame.Shape.HLine:
+                self.setFixedHeight(thickness)
 
 
 # endregion

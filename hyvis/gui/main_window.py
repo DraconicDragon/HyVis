@@ -291,6 +291,8 @@ class MainWindow(ThemeSubscriberMixin, QMainWindow):
         if not self.state.current_path:
             QTimer.singleShot(50, self._check_session_recovery)
 
+        self.setFocus()
+
     def _setup_menu_bar(self) -> None:
         menu_bar = self.menuBar()
         self._menu_icon_actions: list[tuple[QAction, AppIcon]] = []
@@ -385,6 +387,37 @@ class MainWindow(ThemeSubscriberMixin, QMainWindow):
 
         self.app_title_label = QLabel(self.top_bar_widget)
         top_bar.addWidget(self.app_title_label)
+        top_bar.addSpacing(4)
+
+        top_divider = Divider(self.top_bar_widget, QFrame.Shape.VLine, thickness=1)
+        top_bar.addWidget(top_divider)
+
+        quick_bar = QHBoxLayout()
+        quick_bar.setContentsMargins(0, 0, 0, 0)
+        quick_bar.setSpacing(6)
+
+        self.save_btn = AppButton(
+            "Save",
+            icon=AppIcon.FILE_SAVE,
+            variant=ButtonVariant.GHOST,
+            size=ButtonSize.MD,
+            parent=self.top_bar_widget,
+        )
+        self.save_btn.clicked.connect(self._on_save_config)
+        quick_bar.addWidget(self.save_btn)
+
+        self.save_as_btn = AppButton(
+            "Save As",
+            icon=AppIcon.FILE_SAVE_AS,
+            variant=ButtonVariant.GHOST,
+            size=ButtonSize.MD,
+            parent=self.top_bar_widget,
+        )
+        self.save_as_btn.setToolTip("Save configuration to a new file (Ctrl+Shift+S)")
+        self.save_as_btn.clicked.connect(self._on_save_as_config)
+        quick_bar.addWidget(self.save_as_btn)
+
+        top_bar.addLayout(quick_bar)
 
         top_bar.addStretch()
 
@@ -989,6 +1022,14 @@ class MainWindow(ThemeSubscriberMixin, QMainWindow):
         path_str = path.name if path else "Untitled Config"
         dirty_str = " *" if self.state.is_dirty else ""
         self.setWindowTitle(f"HyVis Configurator — {path_str}{dirty_str}")
+
+        self.save_btn.setEnabled(self.state.is_dirty)
+        if not self.state.is_dirty:
+            self.save_btn.setToolTip("No unsaved changes")
+        elif path is not None:
+            self.save_btn.setToolTip(f"Save {path.name} (Ctrl+S)")
+        else:
+            self.save_btn.setToolTip("Save configuration (Ctrl+S)")
 
     def _on_new_config(self) -> None:
         if self.state.is_dirty and not self._prompt_unsaved_changes(allow_discard=True):
