@@ -23,6 +23,8 @@ class AppIcon(StrEnum):
     GITHUB = "mdi6.github"
     COPY = "mdi6.content-copy"
     CHECK = "mdi6.check"
+    CONNECT = "mdi6.link-variant"
+    REFRESH = "mdi6.refresh"
     EXIT = "mdi6.exit-to-app"
     PREFERENCES = "mdi6.cog"
     ABOUT = "mdi6.information-outline"

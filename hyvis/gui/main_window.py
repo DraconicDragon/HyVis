@@ -397,6 +397,7 @@ class MainWindow(ThemeSubscriberMixin, QMainWindow):
         # Top bar Connect/Refresh button
         self.sync_services_btn = AppButton(
             "Connect",
+            icon=AppIcon.CONNECT,
             variant=ButtonVariant.DEFAULT,
             size=ButtonSize.MD,
             parent=self.top_bar_widget,
@@ -933,12 +934,14 @@ class MainWindow(ThemeSubscriberMixin, QMainWindow):
                 f"Connected to {info} at {url}.\nClick 'Refresh' to re-sync tag services and open tabs."
             )
             self.sync_services_btn.setText("Refresh")
+            self.sync_services_btn.set_icon(AppIcon.REFRESH)
             self.sync_services_btn.setToolTip("Re-sync available tag services and open media tabs from Hydrus")
             self.sync_services_btn.setEnabled(True)
 
         elif status == "connecting":
             self.conn_indicator.setToolTip("Attempting to reach Hydrus Client API...")
             self.sync_services_btn.setText("Connecting...")
+            self.sync_services_btn.set_icon(AppIcon.REFRESH)
             self.sync_services_btn.setToolTip("Connection attempt in progress")
             self.sync_services_btn.setEnabled(False)
 
@@ -950,6 +953,7 @@ class MainWindow(ThemeSubscriberMixin, QMainWindow):
                 f"Hydrus connection failed:\n{info}\n\nClick 'Retry' to attempt reconnection."
             )
             self.sync_services_btn.setText("Retry")
+            self.sync_services_btn.set_icon(AppIcon.REFRESH)
             self.sync_services_btn.setToolTip("Retry connection to Hydrus Client API")
             self.sync_services_btn.setEnabled(True)
 
@@ -976,6 +980,7 @@ class MainWindow(ThemeSubscriberMixin, QMainWindow):
                 "Hydrus Client API is not connected.\nClick 'Connect' to fetch live tag services and open tabs."
             )
             self.sync_services_btn.setText("Connect")
+            self.sync_services_btn.set_icon(AppIcon.CONNECT)
             self.sync_services_btn.setToolTip("Connect to Hydrus Client API and fetch tag services")
             self.sync_services_btn.setEnabled(True)
 

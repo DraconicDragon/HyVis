@@ -10,10 +10,9 @@ import logging
 from pathlib import Path
 from typing import Any
 
-from PySide6.QtCore import QObject, QRunnable, Qt, QThreadPool, QTimer, Signal
+from PySide6.QtCore import QObject, QRunnable, Qt, QThreadPool, Signal
 from PySide6.QtGui import QMouseEvent
 from PySide6.QtWidgets import (
-    QApplication,
     QCheckBox,
     QComboBox,
     QDialog,
@@ -35,9 +34,9 @@ from hyvis.db import (
     inspect_active_run_readonly,
     inspect_client_binding_readonly,
 )
-from hyvis.gui.base_widgets import Divider
+from hyvis.gui.base_widgets import AppButton, CopyButton, Divider
 from hyvis.gui.launcher import format_cli_command_str, launch_in_external_terminal
-from hyvis.gui.theme import CardTheme, ThemeSubscriberMixin
+from hyvis.gui.theme import ButtonSize, ButtonVariant, CardTheme, ThemeSubscriberMixin
 from hyvis.gui.widgets import SectionCard
 from hyvis.hydrus import HydrusClient, HydrusError
 from hyvis.preflight import PagePreviewInfo, PreflightResult, inspect_preview_page, run_preflight
@@ -492,20 +491,25 @@ class LaunchDialog(ThemeSubscriberMixin, QDialog):
 
         # 5. Bottom Action Bar
         btn_row = QHBoxLayout()
-        btn_row.setContentsMargins(12, 12, 12, 12)
-        btn_row.setSpacing(10)
+        btn_row.setContentsMargins(8, 8, 8, 8)
+        btn_row.setSpacing(8)
 
-        self.copy_cmd_btn = QPushButton("Copy Command", self)
-        self.copy_cmd_btn.clicked.connect(self._on_copy_command)
-        btn_row.addWidget(self.copy_cmd_btn)
-
-        btn_row.addStretch(1)
-
-        self.cancel_btn = QPushButton("Cancel", self)
+        self.cancel_btn = AppButton("Cancel", size=ButtonSize.MD, parent=self)
         self.cancel_btn.clicked.connect(self.reject)
         btn_row.addWidget(self.cancel_btn)
 
-        self.launch_btn = QPushButton("Launch in Terminal", self)
+        btn_row.addStretch(1)
+
+        self.copy_cmd_btn = CopyButton(
+            "Copy Command",
+            lambda: self.cmd_edit.toPlainText().strip(),
+            parent=self,
+        )
+        btn_row.addWidget(self.copy_cmd_btn)
+
+        self.launch_btn = AppButton(
+            "Launch in Terminal", size=ButtonSize.MD, variant=ButtonVariant.PRIMARY, parent=self
+        )
         self.launch_btn.setStyleSheet("font-weight: 600;")
         self.launch_btn.setEnabled(True)
         self.launch_btn.setDefault(True)
@@ -1034,13 +1038,6 @@ class LaunchDialog(ThemeSubscriberMixin, QDialog):
         # Terminal launched from UI always skips previewing (handled via this dialog)
         args.append("--no-preview")
         return args
-
-    def _on_copy_command(self) -> None:
-        cmd_str = self.cmd_edit.toPlainText().strip()
-        QApplication.clipboard().setText(cmd_str)
-
-        self.copy_cmd_btn.setText("✓ Copied!")
-        QTimer.singleShot(1800, lambda: self.copy_cmd_btn.setText("Copy Command"))
 
     def _on_launch_clicked(self) -> None:
         # Confirm before clearing an unfinished run
