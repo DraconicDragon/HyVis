@@ -184,6 +184,7 @@ AppButton[btnSize="lg"] {{
 }}
 
 /* Compact Square Padding for Icon-Only Buttons */
+AppButton[iconOnly="true"][btnSize="xs"] {{ padding: 2px; }}
 AppButton[iconOnly="true"][btnSize="sm"] {{ padding: 4px; }}
 AppButton[iconOnly="true"][btnSize="md"] {{ padding: 6px; }}
 AppButton[iconOnly="true"][btnSize="lg"] {{ padding: 8px; }}
@@ -211,7 +212,7 @@ AppButton[btnVariant="primary"] {{
     color: {t.text_on_accent};
 }}
 AppButton[btnVariant="primary"]:focus {{
-    border-color: {t.text_primary};
+    border-color: {t.text_muted};
 }}
 AppButton[btnVariant="primary"]:hover {{
     background-color: {t.accent_hover};
@@ -260,15 +261,17 @@ AppButton[btnVariant="danger"]:pressed {{
 AppButton[btnVariant="danger_ghost"] {{
     background-color: transparent;
     border: 1px solid {t.status_danger_border};
-    color: {t.text_muted};
+    color: {t.text_secondary};
 }}
 AppButton[btnVariant="danger_ghost"]:focus {{
+    background-color: {t.status_danger_tint};
     border-color: {t.status_danger_border};
+    color: {t.text_secondary};
 }}
 AppButton[btnVariant="danger_ghost"]:hover {{
     background-color: {t.status_danger_tint_hover};
     border-color: {t.status_danger};
-    color: {t.status_danger};
+    color: {t.text_secondary};
 }}
 AppButton[btnVariant="danger_ghost"]:pressed {{
     background-color: {t.status_danger};
