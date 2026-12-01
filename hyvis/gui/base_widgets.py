@@ -4,7 +4,9 @@ base_widgets.py — Primitive, reusable Qt widget extensions for HyVis.
 
 from __future__ import annotations
 
-from PySide6.QtCore import QEasingCurve, QEvent, QObject, QPropertyAnimation, Qt, Signal
+from collections.abc import Callable
+
+from PySide6.QtCore import QEasingCurve, QEvent, QObject, QPropertyAnimation, Qt, QTimer, Signal
 from PySide6.QtGui import QEnterEvent, QIcon, QPixmap, QWheelEvent
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -241,8 +243,56 @@ class AppButton(AutoRepolishMixin, ThemeSubscriberMixin, QPushButton):
                 self.update()
 
 
-# endregion
+class CopyButton(AppButton):
+    """AppButton that copies provider text and briefly shows a success icon."""
 
+    def __init__(
+        self,
+        text: str,
+        text_provider: Callable[[], str | None],
+        *,
+        icon: QIcon | QStyle.StandardPixmap | AppIcon | str = AppIcon.COPY,
+        icon_scale: float = 1.12,
+        variant: ButtonVariant = ButtonVariant.DEFAULT,
+        size: ButtonSize = ButtonSize.MD,
+        tooltip: str | None = None,
+        parent: QWidget | None = None,
+    ) -> None:
+        super().__init__(
+            text,
+            icon=icon,
+            icon_scale=icon_scale,
+            variant=variant,
+            size=size,
+            parent=parent,
+        )
+        self._text_provider = text_provider
+        self._copy_icon = icon
+        self._copy_icon_scale = icon_scale
+        self._default_tooltip = tooltip or ""
+        self.setToolTip(self._default_tooltip)
+
+        self._feedback_timer = QTimer(self)
+        self._feedback_timer.setSingleShot(True)
+        self._feedback_timer.timeout.connect(self._reset_copy_feedback)
+        self.clicked.connect(self._copy_to_clipboard)
+
+    def _copy_to_clipboard(self) -> None:
+        text = self._text_provider()
+        if text is None:
+            return
+
+        QApplication.clipboard().setText(text)
+        self.set_icon(AppIcon.CHECK)
+        self.setToolTip("Copied to clipboard")
+        self._feedback_timer.start(2000)
+
+    def _reset_copy_feedback(self) -> None:
+        self.set_icon(self._copy_icon, scale_factor=self._copy_icon_scale)
+        self.setToolTip(self._default_tooltip)
+
+
+# endregion
 
 # region FloatSpinBox
 
