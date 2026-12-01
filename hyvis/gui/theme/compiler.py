@@ -428,6 +428,7 @@ QListWidget#issues_list::item:selected {{
 AppButton#status_btn {{
     background-color: transparent;
     border: 1px solid transparent;
+    border-radius: {t.radius_sm}px;
     padding: 6px 8px; /* same size as MD */
     text-align: left;
     color: {t.status_success};
