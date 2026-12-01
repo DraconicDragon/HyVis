@@ -8,16 +8,17 @@ from enum import StrEnum
 from pathlib import Path
 
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import (
     QDialog,
     QHBoxLayout,
     QLabel,
-    QPushButton,
     QStyle,
     QVBoxLayout,
     QWidget,
 )
+
+from hyvis.gui.base_widgets import AppButton
+from hyvis.gui.theme import AppIcon, ButtonSize, ButtonVariant
 
 
 class UnsavedChangesAction(StrEnum):
@@ -30,9 +31,6 @@ class UnsavedChangesAction(StrEnum):
 class UnsavedChangesDialog(QDialog):
     """
     Modal dialog prompting the user when unsaved changes exist.
-
-    Button Layout:
-      [ Discard ] (left)  --- stretch ---  [ Save As... ] [ Save ] [ Cancel ] (right)
     """
 
     def __init__(
@@ -68,7 +66,7 @@ class UnsavedChangesDialog(QDialog):
         content_row.setSpacing(14)
 
         icon_lbl = QLabel(self)
-        icon_pix = style.standardIcon(QStyle.StandardPixmap.SP_MessageBoxQuestion).pixmap(32, 32)
+        icon_pix = style.standardIcon(QStyle.StandardPixmap.SP_MessageBoxQuestion).pixmap(48, 48)
         icon_lbl.setPixmap(icon_pix)
         icon_lbl.setAlignment(Qt.AlignmentFlag.AlignTop)
         content_row.addWidget(icon_lbl)
@@ -87,14 +85,17 @@ class UnsavedChangesDialog(QDialog):
 
         # 2. Buttons row
         btn_row = QHBoxLayout()
-        btn_row.setContentsMargins(12, 12, 12, 12)
-        btn_row.setSpacing(8)
+        btn_row.setContentsMargins(10, 10, 10, 10)
+        btn_row.setSpacing(10)
 
         # 2a. Left: Discard
         if self._allow_discard:
-            discard_btn = QPushButton("Discard", self)
-            discard_btn.setIcon(
-                QIcon.fromTheme("edit-delete", style.standardIcon(QStyle.StandardPixmap.SP_DialogDiscardButton))
+            discard_btn = AppButton(
+                "Discard",
+                icon=AppIcon.DELETE,
+                variant=ButtonVariant.DANGER_GHOST,
+                size=ButtonSize.MD,
+                parent=self,
             )
             discard_btn.clicked.connect(self._on_discard)
             btn_row.addWidget(discard_btn)
@@ -103,27 +104,36 @@ class UnsavedChangesDialog(QDialog):
         btn_row.addStretch(1)
 
         # 2c. Right: Save As...
-        save_as_btn = QPushButton("Save As...", self)
-        save_as_btn.setIcon(
-            QIcon.fromTheme("document-save-as", style.standardIcon(QStyle.StandardPixmap.SP_DriveFDIcon))
+        save_as_btn = AppButton(
+            "Save As...",
+            icon=AppIcon.FILE_SAVE_AS,
+            variant=ButtonVariant.DEFAULT,
+            size=ButtonSize.MD,
+            parent=self,
         )
         save_as_btn.clicked.connect(self._on_save_as)
         btn_row.addWidget(save_as_btn)
 
         # 2d. Right: Save (Default)
-        save_btn = QPushButton("Save", self)
-        save_btn.setIcon(
-            QIcon.fromTheme("document-save", style.standardIcon(QStyle.StandardPixmap.SP_DialogSaveButton))
+        save_btn = AppButton(
+            "Save",
+            icon=AppIcon.FILE_SAVE,
+            variant=ButtonVariant.DEFAULT,
+            size=ButtonSize.MD,
+            parent=self,
         )
-        save_btn.setDefault(True)
         save_btn.clicked.connect(self._on_save)
         btn_row.addWidget(save_btn)
 
         # 2e. Far Right: Cancel
-        cancel_btn = QPushButton("Cancel", self)
-        cancel_btn.setIcon(
-            QIcon.fromTheme("dialog-cancel", style.standardIcon(QStyle.StandardPixmap.SP_DialogCancelButton))
+        cancel_btn = AppButton(
+            "Cancel",
+            icon=AppIcon.CANCEL,
+            variant=ButtonVariant.DEFAULT,
+            size=ButtonSize.MD,
+            parent=self,
         )
+        cancel_btn.setDefault(True)
         cancel_btn.clicked.connect(self.reject)
         btn_row.addWidget(cancel_btn)
 
