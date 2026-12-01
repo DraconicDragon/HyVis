@@ -44,7 +44,7 @@ from hyvis.config import (
     OutputFilterConfig,
     VideoConfig,
 )
-from hyvis.gui.base_widgets import AppButton, Divider, install_smooth_scroll
+from hyvis.gui.base_widgets import AppButton, CopyButton, Divider, install_smooth_scroll
 from hyvis.gui.devtools import DevToolsStrip
 from hyvis.gui.dialogs import (
     AboutDialog,
@@ -544,13 +544,11 @@ class MainWindow(ThemeSubscriberMixin, QMainWindow):
         self.status_btn.clicked.connect(self._toggle_issues_panel)
         bottom_bar.addWidget(self.status_btn, stretch=1)
 
-        self.copy_btn = AppButton(
+        self.copy_btn = CopyButton(
             "Copy CLI Command",
-            variant=ButtonVariant.DEFAULT,
-            size=ButtonSize.MD,
+            self._get_cli_command_to_copy,
             parent=self,
         )
-        self.copy_btn.clicked.connect(self._on_copy_command)
         bottom_bar.addWidget(self.copy_btn)
 
         self.launch_btn = AppButton(
@@ -1138,17 +1136,14 @@ class MainWindow(ThemeSubscriberMixin, QMainWindow):
         else:
             delete_session_tmp()
 
-    def _on_copy_command(self) -> None:
+    def _get_cli_command_to_copy(self) -> str | None:
         if self.state.current_path is None:
             QMessageBox.information(
                 self, "Save Required", "Please save your configuration file first to generate the CLI command."
             )
-            return
+            return None
 
-        cmd_str = format_cli_command_str(self.state.current_path)
-        QApplication.clipboard().setText(cmd_str)
-        self.copy_btn.setText("✓ Copied!")
-        QTimer.singleShot(1800, lambda: self.copy_btn.setText("Copy CLI Command"))
+        return format_cli_command_str(self.state.current_path)
 
     def _on_launch_terminal(self) -> None:
         # Configuration must be saved to disk before launching external terminal
