@@ -1,16 +1,11 @@
 """
 base_widgets.py — Primitive, reusable Qt widget extensions for HyVis.
-
-Includes:
-  - FloatSpinBox: QDoubleSpinBox wired to global preferences for live decimals and stepping.
-  - SuggestionComboBox: QComboBox with StrongFocus and popup notification.
-  - SmoothScrollArea: Momentum-based easing scroll area with safe wheel routing.
 """
 
 from __future__ import annotations
 
 from PySide6.QtCore import QEasingCurve, QEvent, QObject, QPropertyAnimation, Qt, Signal
-from PySide6.QtGui import QWheelEvent
+from PySide6.QtGui import QEnterEvent, QIcon, QPixmap, QWheelEvent
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QAbstractSpinBox,
@@ -19,15 +14,27 @@ from PySide6.QtWidgets import (
     QDoubleSpinBox,
     QFrame,
     QLabel,
+    QPushButton,
     QScrollArea,
     QScrollBar,
+    QStyle,
     QTableWidget,
     QTextEdit,
     QWidget,
 )
 
 from hyvis.gui.settings import get_gui_settings, settings_signals
-from hyvis.gui.theme import AutoRepolishMixin, TextRole, ThemeProperty
+from hyvis.gui.theme import (
+    AppIcon,
+    AutoRepolishMixin,
+    ButtonSize,
+    ButtonVariant,
+    TextRole,
+    ThemeProperty,
+    ThemeSubscriberMixin,
+    button_icon_colors,
+    make_icon,
+)
 
 # region Divider
 
@@ -51,6 +58,7 @@ class Divider(QFrame):
 
 # endregion
 
+
 # region SemanticLabel
 
 
@@ -68,6 +76,169 @@ class SemanticLabel(AutoRepolishMixin, QLabel):
         super().__init__(text, parent)
         self.setWordWrap(word_wrap)
         self.setProperty(ThemeProperty.TEXT_ROLE, role)
+
+
+# endregion
+
+
+# region AppButton
+
+
+class AppButton(AutoRepolishMixin, ThemeSubscriberMixin, QPushButton):
+    """
+    Themed push button wired to ButtonVariant and ButtonSize QSS properties.
+    Accepts optional text and/or an icon (AppIcon/qtawesome name, QIcon, or QStyle.StandardPixmap).
+    """
+
+    def __init__(
+        self,
+        text: str = "",
+        *,
+        icon: QIcon | QStyle.StandardPixmap | AppIcon | str | None = None,
+        icon_scale: float = 1.12,
+        variant: ButtonVariant = ButtonVariant.DEFAULT,
+        size: ButtonSize = ButtonSize.SM,  # SM default since that matches the rather compact default Fusion style one
+        parent: QWidget | None = None,
+    ) -> None:
+        super().__init__(text, parent)
+        self._variant = variant
+        self._size = size
+        self._icon_source: QIcon | QStyle.StandardPixmap | AppIcon | str | None = None
+        self._icon_scale = icon_scale
+        self._custom_icon_size = False
+        self._raw_text = text
+
+        self._icon_normal: QIcon | None = None
+        self._icon_hover: QIcon | None = None
+        self._icon_pressed: QIcon | None = None
+
+        self.setProperty(ThemeProperty.BTN_VARIANT, variant)
+        self.setProperty(ThemeProperty.BTN_SIZE, size)
+
+        self.pressed.connect(self._apply_state_icon)
+        self.released.connect(self._apply_state_icon)
+
+        if icon is not None:
+            self.set_icon(icon, scale_factor=icon_scale)
+        else:
+            self._sync_icon_only()
+
+        self._sync_display_text()
+
+    def refresh_theme(self) -> None:
+        """Re-tint string/AppIcon icons whenever the active theme or accent changes."""
+        self._refresh_themed_icon()
+
+    def set_variant(self, variant: ButtonVariant) -> None:
+        if self._variant != variant:
+            self._variant = variant
+            self.setProperty(ThemeProperty.BTN_VARIANT, variant)
+            self._refresh_themed_icon()
+
+    def set_size(self, size: ButtonSize) -> None:
+        if self._size != size:
+            self._size = size
+            self.setProperty(ThemeProperty.BTN_SIZE, size)
+
+    def set_icon(
+        self,
+        icon: QIcon | QStyle.StandardPixmap | AppIcon | str | None,
+        *,
+        scale_factor: float | None = None,
+    ) -> None:
+        self._icon_source = icon
+        if scale_factor is not None:
+            self._icon_scale = scale_factor
+        self._refresh_themed_icon()
+
+    def _refresh_themed_icon(self) -> None:
+        src = self._icon_source
+        self._icon_normal = None
+        self._icon_hover = None
+        self._icon_pressed = None
+
+        if src is None:
+            super().setIcon(QIcon())
+        elif isinstance(src, str):
+            c_norm, c_hover, c_press, c_dis = button_icon_colors(self._variant, self.tokens)
+            # Keep color_active == normal so Qt focus never leaks hover colors onto resting icons
+            self._icon_normal = make_icon(
+                src, color=c_norm, color_active=c_norm, color_disabled=c_dis, scale_factor=self._icon_scale
+            )
+            self._icon_hover = (
+                self._icon_normal
+                if c_hover == c_norm
+                else make_icon(
+                    src, color=c_hover, color_active=c_hover, color_disabled=c_dis, scale_factor=self._icon_scale
+                )
+            )
+            self._icon_pressed = (
+                self._icon_normal
+                if c_press == c_norm
+                else (
+                    self._icon_hover
+                    if c_press == c_hover
+                    else make_icon(
+                        src, color=c_press, color_active=c_press, color_disabled=c_dis, scale_factor=self._icon_scale
+                    )
+                )
+            )
+            self._apply_state_icon()
+        elif isinstance(src, QIcon):
+            super().setIcon(src)
+        elif isinstance(src, QStyle.StandardPixmap):
+            style = self.style()
+            super().setIcon(style.standardIcon(src) if style else QIcon())
+        self._sync_icon_only()
+
+    def _apply_state_icon(self) -> None:
+        if self._icon_normal is None:
+            return
+        if self.isDown() and self._icon_pressed is not None:
+            super().setIcon(self._icon_pressed)
+        elif self.underMouse() and self._icon_hover is not None:
+            super().setIcon(self._icon_hover)
+        else:
+            super().setIcon(self._icon_normal)
+
+    def enterEvent(self, event: QEnterEvent) -> None:
+        super().enterEvent(event)
+        self._apply_state_icon()
+
+    def leaveEvent(self, event: QEvent) -> None:
+        super().leaveEvent(event)
+        self._apply_state_icon()
+
+    def setIcon(self, icon: QIcon | QPixmap) -> None:
+        self._icon_source = None
+        self._icon_normal = None
+        self._icon_hover = None
+        self._icon_pressed = None
+        super().setIcon(icon)
+        self._sync_icon_only()
+
+    def setText(self, text: str) -> None:
+        self._raw_text = text
+
+        # prepend space because Qt hardcoded spacing is too small
+        self._sync_display_text()
+        self._sync_icon_only()
+
+    def _sync_display_text(self) -> None:
+        has_icon = self._icon_source is not None or not self.icon().isNull()
+        display = f" {self._raw_text}" if (self._raw_text and has_icon) else self._raw_text
+        if super().text() != display:
+            super().setText(display)
+
+    def _sync_icon_only(self) -> None:
+        target = "true" if (not self.text() and not self.icon().isNull()) else "false"
+        if self.property("iconOnly") != target:
+            self.setProperty("iconOnly", target)
+            style = self.style()
+            if style:
+                style.unpolish(self)
+                style.polish(self)
+                self.update()
 
 
 # endregion

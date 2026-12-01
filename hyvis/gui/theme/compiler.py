@@ -266,12 +266,10 @@ AppButton[btnVariant="danger_ghost"] {{
 AppButton[btnVariant="danger_ghost"]:focus {{
     background-color: {t.status_danger_tint};
     border-color: {t.status_danger_border};
-    color: {t.text_secondary};
 }}
 AppButton[btnVariant="danger_ghost"]:hover {{
     background-color: {t.status_danger_tint_hover};
     border-color: {t.status_danger};
-    color: {t.text_secondary};
 }}
 AppButton[btnVariant="danger_ghost"]:pressed {{
     background-color: {t.status_danger};
