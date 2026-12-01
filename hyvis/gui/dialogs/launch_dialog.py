@@ -507,7 +507,7 @@ class LaunchDialog(ThemeSubscriberMixin, QDialog):
 
         self.launch_btn = QPushButton("Launch in Terminal", self)
         self.launch_btn.setStyleSheet("font-weight: 600;")
-        self.launch_btn.setEnabled(False)
+        self.launch_btn.setEnabled(True)
         self.launch_btn.setDefault(True)
         self.launch_btn.clicked.connect(self._on_launch_clicked)
         btn_row.addWidget(self.launch_btn)
@@ -644,7 +644,8 @@ class LaunchDialog(ThemeSubscriberMixin, QDialog):
         self.conn_label.setText("◌ Connecting to Hydrus...")
         self.conn_label.setStyleSheet(f"font-weight: 600; color: {self.tokens.status_warning};")
         self.files_label.setText("Checking queries...")
-        self.launch_btn.setEnabled(False)
+        # todo: see todo.md
+        self.launch_btn.setEnabled(True)
         self.recheck_btn.setEnabled(False)
 
         if hasattr(self, "send_cand_btn"):
