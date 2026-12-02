@@ -9,6 +9,7 @@ md_notes.png
 .vscode/
 dbg*
 debug*
+.github/scripts/*.png
 
 # Byte-compiled / optimized / DLL files
 __pycache__/
