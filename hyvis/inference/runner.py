@@ -803,46 +803,46 @@ async def infer_files(
                         async for chunk in multiframe_stream:
                             _drain_decode_errors()
 
-                        for item in chunk:
-                            if not isinstance(item.input_ref, tuple):
-                                raise TypeError(
-                                    f"Pipeline desync: expected (file_hash, frame_idx, expected_n) tuple, got {type(item.input_ref).__name__}"
-                                )
-
-                            file_hash, _frame_idx, expected_n = item.input_ref
-                            if active_hash is not None and file_hash != active_hash:
-                                _flush_active_video()
-
-                            if file_hash in failed_decode_hashes:
-                                continue
-
-                            if active_hash is None:
-                                active_hash = file_hash
-                                active_agg = FrameMaxAggregator()
-                                active_expected = expected_n
-
-                            raw_result = item.result
-                            if not isinstance(raw_result, TagResult):
-                                failed_decode_hashes.add(file_hash)
-                                decode_errors.put(
-                                    (
-                                        file_info_map[file_hash],
-                                        TypeError(f"Expected TagResult, got {type(raw_result).__name__}"),
+                            for item in chunk:
+                                if not isinstance(item.input_ref, tuple):
+                                    raise TypeError(
+                                        f"Pipeline desync: expected (file_hash, frame_idx, expected_n) tuple, got {type(item.input_ref).__name__}"
                                     )
+
+                                file_hash, _frame_idx, expected_n = item.input_ref
+                                if active_hash is not None and file_hash != active_hash:
+                                    _flush_active_video()
+
+                                if file_hash in failed_decode_hashes:
+                                    continue
+
+                                if active_hash is None:
+                                    active_hash = file_hash
+                                    active_agg = FrameMaxAggregator()
+                                    active_expected = expected_n
+
+                                raw_result = item.result
+                                if not isinstance(raw_result, TagResult):
+                                    failed_decode_hashes.add(file_hash)
+                                    decode_errors.put(
+                                        (
+                                            file_info_map[file_hash],
+                                            TypeError(f"Expected TagResult, got {type(raw_result).__name__}"),
+                                        )
+                                    )
+                                    continue
+
+                                assert active_agg is not None
+                                active_agg.update(raw_result)
+                                total_frames_inferred += 1
+
+                            if active_hash is not None and active_agg is not None:
+                                fr_elapsed = max(time.monotonic() - multiframe_t0, 0.1)
+                                fr_rate = total_frames_inferred / fr_elapsed
+                                progress.set_sub_status(
+                                    f"Video {active_hash[:8]} ({active_agg.frame_count}/{active_expected}) "
+                                    f"│ Frames: {total_frames_inferred} ({fr_rate:.1f} fr/s)"
                                 )
-                                continue
-
-                            assert active_agg is not None
-                            active_agg.update(raw_result)
-                            total_frames_inferred += 1
-
-                        if active_hash is not None and active_agg is not None:
-                            fr_elapsed = max(time.monotonic() - multiframe_t0, 0.1)
-                            fr_rate = total_frames_inferred / fr_elapsed
-                            progress.set_sub_status(
-                                f"Video {active_hash[:8]} ({active_agg.frame_count}/{active_expected}) "
-                                f"│ Frames: {total_frames_inferred} ({fr_rate:.1f} fr/s)"
-                            )
 
                     _flush_active_video()
                     _drain_decode_errors()
