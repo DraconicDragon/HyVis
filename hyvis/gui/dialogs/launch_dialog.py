@@ -1280,7 +1280,7 @@ class LaunchDialog(ThemeSubscriberMixin, QDialog):
                 "Cancel Preflight / File Metadata Check?",
                 "Preflight / File check is still running. Close the Launch dialog and stop checking?",
                 informative_text=_PREFLIGHT_INFORMATIVE_TEXT,
-                confirm_text="Stop & Close",
+                confirm_text="Stop && Close",
                 confirm_icon=AppIcon.CLOSE,
                 confirm_variant=ButtonVariant.DANGER_GHOST,
                 cancel_text="Keep Waiting",
