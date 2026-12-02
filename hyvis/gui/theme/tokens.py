@@ -171,7 +171,7 @@ class ThemeTokens:
             bg_window=window_color,
             bg_surface=card_surface,
             bg_subtle_hover=blend_colors(text_color, window_color, 0.06),
-            bg_control=blend_colors(text_color, card_surface, 0.07 if dark else 0.04),
+            bg_control=blend_colors(text_color, card_surface, 0.04 if dark else 0.0),
             bg_control_hover=blend_colors(text_color, card_surface, 0.12 if dark else 0.08),
             bg_control_pressed=blend_colors(text_color, card_surface, 0.18 if dark else 0.13),
             border_subtle=blend_colors(text_color, card_surface, 0.11 if dark else 0.19),
