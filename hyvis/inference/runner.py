@@ -386,16 +386,15 @@ async def infer_files(
     if not plan.files_to_infer:
         return stats
 
-    from hyvis.config import ANIMATABLE_IMAGE_MIMES
     from hyvis.video.aggregator import FrameMaxAggregator
-    from hyvis.video.extractor import build_video_plan, is_animated_image, iter_extract_frames, probe_media
+    from hyvis.video.extractor import build_video_plan, iter_extract_frames, probe_media
 
     source = LocalFileSource(plan.files_to_infer)
     file_info_map: dict[str, FileInfo] = {fi.file_hash: fi for fi in plan.files_to_infer}
 
     static_files: list[FileInfo] = []
     multiframe_files: list[FileInfo] = []
-    skipped_unprobed_anim = 0
+    skipped_multiframe = 0
 
     for fi in plan.files_to_infer:
         if not source.has_path(fi.file_hash):
@@ -420,34 +419,14 @@ async def infer_files(
                     fi.file_hash[:8],
                     fi.mime,
                 )
-                skipped_unprobed_anim += 1
+                skipped_multiframe += 1
             continue
-
-        # Header-only animation guard when Hydrus metadata omitted num_frames on PNG/WebP/AVIF/JXL.
-        if fi.num_frames is None and fi.mime.strip().lower() in ANIMATABLE_IMAGE_MIMES:
-            assert fi.local_path is not None
-            try:
-                if is_animated_image(fi.local_path):
-                    if config.video.enabled:
-                        fi.num_frames = 2  # Refined by probe_media() during extraction.
-                        multiframe_files.append(fi)
-                    else:
-                        logger.warning(
-                            "Skipping animated %s (%s) because video.enabled=False.",
-                            fi.file_hash[:8],
-                            fi.mime,
-                        )
-                        skipped_unprobed_anim += 1
-                    continue
-                fi.num_frames = 1
-            except Exception as exc:
-                logger.debug("Header animation check failed for %s: %s", fi.file_hash[:8], exc)
 
         static_files.append(fi)
 
-    if skipped_unprobed_anim:
-        stats.skipped += skipped_unprobed_anim
-        progress.tick(skipped=skipped_unprobed_anim)
+    if skipped_multiframe:
+        stats.skipped += skipped_multiframe
+        progress.tick(skipped=skipped_multiframe)
 
     if not static_files and not multiframe_files:
         return stats
