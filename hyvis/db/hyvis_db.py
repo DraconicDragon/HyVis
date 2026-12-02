@@ -215,9 +215,15 @@ class Database:
         self._conn.commit()
         logger.debug("HyVis database opened at %s (WAL mode)", self._path)
 
-    def close(self) -> None:
+    def close(self, *, commit: bool = True) -> None:
         if self._conn is not None:
-            self.commit()  # Flush any uncommitted batch before closing
+            if commit:
+                self.commit()  # Flush any uncommitted batch before closing
+            else:
+                try:
+                    self._conn.rollback()
+                except Exception:
+                    pass
             self._conn.close()
             self._conn = None
             logger.debug("HyVis database closed")
@@ -226,7 +232,12 @@ class Database:
         self.open()
         return self
 
-    def __exit__(self, *_: object) -> None:
+    def __exit__(self, exc_type: object, *_: object) -> None:
+        if exc_type is not None and self._conn is not None and not self.read_only:
+            try:
+                self._conn.rollback()
+            except Exception:
+                pass
         self.close()
 
     @property
@@ -801,7 +812,7 @@ class Database:
         try:
             yield
             self.commit()
-        except Exception:
+        except BaseException:
             if self._conn is not None:
                 self._conn.rollback()
             raise

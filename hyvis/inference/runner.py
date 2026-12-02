@@ -1,35 +1,28 @@
 from __future__ import annotations
 
+import asyncio
 import logging
 import queue
 import sys
-import threading
 import time
 from collections import deque
-from collections.abc import Iterator, Mapping
+from collections.abc import AsyncGenerator, AsyncIterator, Iterator, Mapping
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, Protocol
+from typing import TYPE_CHECKING, Any, Protocol, TypeVar
 
 import vibe
 from vibe import InferenceCancelled, TagResult
 from vibe.transforms import TagLevelThresholds
 
 from hyvis.db import CacheDatabase, FileStatus
-from hyvis.logging_utils import BOLD, GREEN, MAGENTA, _c
-
-if TYPE_CHECKING:
-    from hyvis.config import AppConfig, ModelConfig
-    from hyvis.db import Database
-    from hyvis.hydrus import FileInfo
-    from hyvis.progress import Progress
-
-from hyvis.inference.cancel import start_cancel_listener
 from hyvis.inference.planner import (
     ModelPassPlan,
     compute_filter_hash,
     is_known_multiframe,
     plan_model_pass,
 )
+from hyvis.logging_utils import GREEN, _c
 from hyvis.tag_filter import (
     build_transform_pipeline,
     build_transform_pipeline_from_vocab,
@@ -37,10 +30,30 @@ from hyvis.tag_filter import (
     extract_tags,
 )
 
+if TYPE_CHECKING:
+    from hyvis.config import AppConfig, ModelConfig
+    from hyvis.db import Database
+    from hyvis.hydrus import FileInfo
+    from hyvis.progress import Progress
 logger = logging.getLogger(__name__)
 
 #: Stop the run after this many consecutive errors (something is clearly wrong).
 MAX_CONSECUTIVE_ERRORS = 10
+
+
+_StreamItemT = TypeVar("_StreamItemT")
+
+
+@asynccontextmanager
+async def _aclosing_iter(
+    stream: AsyncIterator[_StreamItemT],
+) -> AsyncIterator[AsyncIterator[_StreamItemT]]:
+    """Ensure async generator streams are closed immediately on early exit or interrupt."""
+    try:
+        yield stream
+    finally:
+        if isinstance(stream, AsyncGenerator):
+            await stream.aclose()
 
 
 # region FileSource protocol
@@ -289,66 +302,75 @@ async def infer_files(
             print()
             progress.reset_start_time()
 
-            for idx, fi in enumerate(plan.refilter_files):
-                try:
-                    cached_pred = cache_db.get_prediction(plan.cache_model_row, fi.file_hash)
-                    if cached_pred is None:
-                        plan.files_to_infer.append(fi)
-                        continue
+            try:
+                for idx, fi in enumerate(plan.refilter_files):
+                    try:
+                        cached_pred = cache_db.get_prediction(plan.cache_model_row, fi.file_hash)
+                        if cached_pred is None:
+                            plan.files_to_infer.append(fi)
+                            continue
 
-                    indices, scores, _ = cached_pred
-                    raw_result = CacheDatabase.reconstruct_tag_result(vocab, indices, scores)
-                    active_pipeline = video_cpu_pipeline if is_known_multiframe(fi) else cpu_pipeline
-                    filtered_result = active_pipeline(raw_result)
-                    tag_records = extract_tags(filtered_result, output_filter=compiled_filter)
-                    prefixed_tags = [tr.prefixed_tag for tr in tag_records]
+                        indices, scores, _ = cached_pred
+                        raw_result = CacheDatabase.reconstruct_tag_result(vocab, indices, scores)
+                        active_pipeline = video_cpu_pipeline if is_known_multiframe(fi) else cpu_pipeline
+                        filtered_result = active_pipeline(raw_result)
+                        tag_records = extract_tags(filtered_result, output_filter=compiled_filter)
+                        prefixed_tags = [tr.prefixed_tag for tr in tag_records]
 
-                    # Ensure known_files row exists to satisfy inference_log FK
-                    db.upsert_file(
-                        fi.file_hash,
-                        file_path=fi.local_path,
-                        mime=fi.mime,
-                        num_frames=fi.num_frames,
-                        status=FileStatus.ACTIVE,
-                    )
+                        # Ensure known_files row exists to satisfy inference_log FK
+                        db.upsert_file(
+                            fi.file_hash,
+                            file_path=fi.local_path,
+                            mime=fi.mime,
+                            num_frames=fi.num_frames,
+                            status=FileStatus.ACTIVE,
+                        )
 
-                    if not prefixed_tags:
-                        stats.zero_tags += 1
+                        if not prefixed_tags:
+                            stats.zero_tags += 1
 
-                    is_final = _finalize_file(
-                        file_hash=fi.file_hash,
-                        model_cfg=model_cfg,
-                        variant_id=vocab.variant_id,
-                        vocab_hash=vocab.vocab_hash,
-                        filter_hash=plan.effective_filter_hash(fi),
-                        prefixed_tags=prefixed_tags,
-                        output_services=output_services,
-                        config=config,
-                        db=db,
-                        last_active_model_for_file=last_active_model_for_file,
-                        model_meta_by_id=model_meta_by_id,
-                        is_multiframe=is_known_multiframe(fi),
-                        video_filter_hashes=video_filter_hashes,
-                    )
-                    if is_final and pass_a_frame_cache is not None:
-                        pass_a_frame_cache.cleanup_file(fi.file_hash)
+                        is_final = _finalize_file(
+                            file_hash=fi.file_hash,
+                            model_cfg=model_cfg,
+                            variant_id=vocab.variant_id,
+                            vocab_hash=vocab.vocab_hash,
+                            filter_hash=plan.effective_filter_hash(fi),
+                            prefixed_tags=prefixed_tags,
+                            output_services=output_services,
+                            config=config,
+                            db=db,
+                            last_active_model_for_file=last_active_model_for_file,
+                            model_meta_by_id=model_meta_by_id,
+                            is_multiframe=is_known_multiframe(fi),
+                            video_filter_hashes=video_filter_hashes,
+                        )
+                        if is_final and pass_a_frame_cache is not None:
+                            pass_a_frame_cache.cleanup_file(fi.file_hash)
 
-                    stats.refiltered += 1
-                    stats.total_tags_enqueued += len(prefixed_tags)
-                    logger.debug(
-                        "CPU refiltered %s (%s) -> %d tag(s)",
-                        fi.file_hash[:8],
-                        fi.mime,
-                        len(prefixed_tags),
-                    )
+                        stats.refiltered += 1
+                        stats.total_tags_enqueued += len(prefixed_tags)
+                        logger.debug(
+                            "CPU refiltered %s (%s) -> %d tag(s)",
+                            fi.file_hash[:8],
+                            fi.mime,
+                            len(prefixed_tags),
+                        )
 
-                    if idx % 25 == 0 or idx == len(plan.refilter_files) - 1:
-                        progress.set_last_file_info(fi.file_hash, model_cfg.model_id, len(prefixed_tags), redraw=False)
-                    progress.tick(processed=1)
+                        if idx % 25 == 0 or idx == len(plan.refilter_files) - 1:
+                            progress.set_last_file_info(
+                                fi.file_hash, model_cfg.model_id, len(prefixed_tags), redraw=False
+                            )
+                        progress.tick(processed=1)
 
-                except Exception as exc:
-                    _handle_infer_error(exc=exc, file_hash=fi.file_hash, fi=fi, db=db, stats=stats)
-                    progress.tick(errors=1)
+                    except Exception as exc:
+                        _handle_infer_error(exc=exc, file_hash=fi.file_hash, fi=fi, db=db, stats=stats)
+                        progress.tick(errors=1)
+            except (asyncio.CancelledError, KeyboardInterrupt):
+                db.commit()
+                stats.aborted_early = True
+                stats.abort_reason = "Cancelled by user (Ctrl+C)"
+                logger.info("CPU re-filtering interrupted by user for model %s", model_cfg.model_id)
+                return stats
 
             db.commit()
             logger.debug(
@@ -430,10 +452,8 @@ async def infer_files(
     if not static_files and not multiframe_files:
         return stats
 
-    print()
-    print(_c("  Press 'q' to cancel current model", MAGENTA, BOLD))
-    print()
     if stats.skipped != 0:
+        print()
         print(f"  {stats.skipped} items skipped (up-to-date)")
         print()
 
@@ -448,8 +468,6 @@ async def infer_files(
         load_kwargs["variant"] = model_cfg.variant_id
 
     consecutive_errors = 0
-    listener = None
-    stop_cancel = threading.Event()
 
     try:
         with vibe.load(model_cfg.model_id, **load_kwargs) as session:
@@ -530,8 +548,6 @@ async def infer_files(
                     calibrated_thresholds=calibrated,
                 )
 
-            listener, stop_cancel = start_cancel_listener(session, model_cfg.model_id)
-
             def _commit_inferred_result(fi: FileInfo, raw_result: TagResult) -> int:
                 """Persist raw scores, filter tags, and stage/commit file completion."""
                 file_hash = fi.file_hash
@@ -581,47 +597,55 @@ async def infer_files(
             # Sub-pass B1: static images use the ordinary Vibe file loader.
             if static_files:
                 static_inputs = {fi.file_hash: source.get_input(fi.file_hash) for fi in static_files}
-                async for chunk in session.infer_async(static_inputs, batch_size=model_cfg.batch_size):
-                    batch_processed = 0
-                    batch_errors = 0
-                    last_file_hash = None
-                    last_tag_count = 0
+                async with _aclosing_iter(
+                    session.infer_async(static_inputs, batch_size=model_cfg.batch_size)
+                ) as static_stream:
+                    async for chunk in static_stream:
+                        batch_processed = 0
+                        batch_errors = 0
+                        last_file_hash = None
+                        last_tag_count = 0
 
-                    for item in chunk:
-                        file_hash = str(item.input_ref)
-                        fi = file_info_map[file_hash]
-                        try:
-                            raw_result = item.result
-                            if not isinstance(raw_result, TagResult):
-                                raise TypeError(
-                                    f"Expected TagResult from tagger model, got {type(raw_result).__name__}"
+                        for item in chunk:
+                            file_hash = str(item.input_ref)
+                            fi = file_info_map[file_hash]
+                            try:
+                                raw_result = item.result
+                                if not isinstance(raw_result, TagResult):
+                                    raise TypeError(
+                                        f"Expected TagResult from tagger model, got {type(raw_result).__name__}"
+                                    )
+                                tag_count = _commit_inferred_result(fi, raw_result)
+                                consecutive_errors = 0
+                                stats.ok += 1
+                                stats.total_tags_enqueued += tag_count
+                                logger.debug(
+                                    "Inferred static %s (%s) -> %d tag(s)",
+                                    file_hash[:8],
+                                    fi.mime,
+                                    tag_count,
                                 )
-                            tag_count = _commit_inferred_result(fi, raw_result)
-                            consecutive_errors = 0
-                            stats.ok += 1
-                            stats.total_tags_enqueued += tag_count
-                            logger.debug(
-                                "Inferred static %s (%s) -> %d tag(s)",
-                                file_hash[:8],
-                                fi.mime,
-                                tag_count,
-                            )
-                            batch_processed += 1
-                            last_file_hash = file_hash
-                            last_tag_count = tag_count
-                        except Exception as exc:
-                            _handle_infer_error(exc=exc, file_hash=file_hash, fi=fi, db=db, stats=stats)
-                            consecutive_errors += 1
-                            batch_errors += 1
-                            if consecutive_errors >= MAX_CONSECUTIVE_ERRORS:
-                                stats.aborted_early = True
-                                stats.abort_reason = f"Aborted: {consecutive_errors} consecutive errors (last: {exc})"
-                                return stats
+                                batch_processed += 1
+                                last_file_hash = file_hash
+                                last_tag_count = tag_count
+                            except Exception as exc:
+                                _handle_infer_error(exc=exc, file_hash=file_hash, fi=fi, db=db, stats=stats)
+                                consecutive_errors += 1
+                                batch_errors += 1
+                                if consecutive_errors >= MAX_CONSECUTIVE_ERRORS:
+                                    session.cancel_current_inference()
+                                    stats.aborted_early = True
+                                    stats.abort_reason = (
+                                        f"Aborted: {consecutive_errors} consecutive errors (last: {exc})"
+                                    )
+                                    return stats
 
-                    if last_file_hash is not None:
-                        progress.set_last_file_info(last_file_hash, model_cfg.model_id, last_tag_count, redraw=False)
-                    if batch_processed or batch_errors:
-                        progress.tick(processed=batch_processed, errors=batch_errors)
+                        if last_file_hash is not None:
+                            progress.set_last_file_info(
+                                last_file_hash, model_cfg.model_id, last_tag_count, redraw=False
+                            )
+                        if batch_processed or batch_errors:
+                            progress.tick(processed=batch_processed, errors=batch_errors)
 
             # Sub-Pass B2: Videos & Animated Images (lazy frame streaming + max-score merge)
             if multiframe_files:
@@ -790,12 +814,15 @@ async def infer_files(
                         progress.tick(errors=1)
 
                 try:
-                    async for chunk in session.infer_async(
-                        _multiframe_image_stream(),
-                        refs=_multiframe_ref_stream(),
-                        batch_size=model_cfg.batch_size,
-                    ):
-                        _drain_decode_errors()
+                    async with _aclosing_iter(
+                        session.infer_async(
+                            _multiframe_image_stream(),
+                            refs=_multiframe_ref_stream(),
+                            batch_size=model_cfg.batch_size,
+                        )
+                    ) as multiframe_stream:
+                        async for chunk in multiframe_stream:
+                            _drain_decode_errors()
 
                         for item in chunk:
                             if not isinstance(item.input_ref, tuple):
@@ -867,15 +894,10 @@ async def infer_files(
             db.commit()
             cache_db.commit()
 
-    except InferenceCancelled:
+    except (InferenceCancelled, asyncio.CancelledError, KeyboardInterrupt):
         stats.aborted_early = True
-        stats.abort_reason = "Inference cancelled by user (press 'q')"
-        logger.info("Inference cancelled for model %s", model_cfg.model_id)
-
-    except KeyboardInterrupt:
-        stats.aborted_early = True
-        stats.abort_reason = "Cancelled by user"
-        logger.info("Keyboard interrupt for model %s", model_cfg.model_id)
+        stats.abort_reason = "Cancelled by user (Ctrl+C)"
+        logger.info("Inference interrupted by user (Ctrl+C) for model %s", model_cfg.model_id)
 
     except Exception as exc:
         stats.aborted_early = True
@@ -883,9 +905,6 @@ async def infer_files(
         logger.exception("Fatal error running model %s", model_cfg.model_id)
 
     finally:
-        stop_cancel.set()
-        if listener is not None:
-            listener.join(timeout=1.0)
         db.commit()
         cache_db.commit()
 

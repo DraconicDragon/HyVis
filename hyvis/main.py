@@ -9,6 +9,7 @@ import logging
 import shlex
 import signal
 import sys
+import threading
 import time
 from pathlib import Path
 from typing import Any, Literal
@@ -277,6 +278,19 @@ def _setup_single_cli_preview(
 
 
 async def main() -> int:
+    is_main_thread = threading.current_thread() is threading.main_thread()
+    prev_sigint_handler = signal.getsignal(signal.SIGINT) if is_main_thread else None
+    if is_main_thread:
+        signal.signal(signal.SIGINT, signal.default_int_handler)
+
+    try:
+        return await _main_impl()
+    finally:
+        if is_main_thread and prev_sigint_handler is not None:
+            signal.signal(signal.SIGINT, prev_sigint_handler)
+
+
+async def _main_impl() -> int:
     args = parse_args()
 
     # Print invocation CLI arguments immediately
@@ -848,16 +862,12 @@ async def main() -> int:
         print()
 
     if not args.yes:
-        previous_sigint_handler = signal.getsignal(signal.SIGINT)
-        signal.signal(signal.SIGINT, signal.default_int_handler)
         try:
             input("  Press ENTER to start, or Ctrl+C to abort: ")
         except (KeyboardInterrupt, EOFError):
             print(_c("\n\nAborted.", YELLOW))
             logger.info("Execution aborted at confirmation prompt.")
             return 0
-        finally:
-            signal.signal(signal.SIGINT, previous_sigint_handler)
 
     print()
     logger.info(
@@ -905,6 +915,7 @@ async def main() -> int:
     total_skipped = 0
     total_zero_tags = 0
     run_status = "done"
+    interrupted_by_ctrl_c = False
 
     with db_cls(db_path) as db, CacheDatabase(cache_path, read_only=args.dry_run) as cdb:
         if mode != "dry_run" and db.has_pending_pushes():
@@ -984,7 +995,11 @@ async def main() -> int:
 
                 if infer_stats.aborted_early:
                     run_status = "aborted"
-                    print(_c(f"\n  ABORTED: {infer_stats.abort_reason}", RED))
+                    if "Ctrl+C" in infer_stats.abort_reason:
+                        interrupted_by_ctrl_c = True
+                        print(_c(f"\n  INTERRUPTED: {infer_stats.abort_reason}", YELLOW))
+                    else:
+                        print(_c(f"\n  ABORTED: {infer_stats.abort_reason}", RED))
                     if mode != "dry_run":
                         print(
                             _c(
@@ -1056,6 +1071,8 @@ async def main() -> int:
         total_refiltered=total_refiltered,
     )
 
+    if interrupted_by_ctrl_c:
+        return 130
     return 0 if run_status == "done" else 1
 
 
@@ -1063,7 +1080,14 @@ async def main() -> int:
 
 
 def cli() -> None:
-    raise SystemExit(asyncio.run(main()))
+    try:
+        raise SystemExit(asyncio.run(main()))
+    except (KeyboardInterrupt, asyncio.CancelledError):
+        sys.stdout.write("\r" + " " * 120 + "\r")
+        sys.stdout.flush()
+        print(_c("\nAborted by user (Ctrl+C).", YELLOW))
+        logger.info("Session interrupted by user (Ctrl+C).")
+        raise SystemExit(130) from None
 
 
 if __name__ == "__main__":

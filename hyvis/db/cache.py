@@ -308,10 +308,16 @@ class CacheDatabase:
             except OSError as exc:
                 logger.warning("Could not delete stale cache file %s: %s", target, exc)
 
-    def close(self) -> None:
+    def close(self, *, commit: bool = True) -> None:
         if self._conn is not None:
             if not self._read_only:
-                self.commit()
+                if commit:
+                    self.commit()
+                else:
+                    try:
+                        self._conn.rollback()
+                    except Exception:
+                        pass
             self._conn.close()
             self._conn = None
 
@@ -319,7 +325,12 @@ class CacheDatabase:
         self.open()
         return self
 
-    def __exit__(self, *_: object) -> None:
+    def __exit__(self, exc_type: object, *_: object) -> None:
+        if exc_type is not None and self._conn is not None and not self._read_only:
+            try:
+                self._conn.rollback()
+            except Exception:
+                pass
         self.close()
 
     @property
@@ -345,7 +356,7 @@ class CacheDatabase:
         try:
             yield
             self.commit()
-        except Exception:
+        except BaseException:
             if self._conn is not None and not self._read_only:
                 self._conn.rollback()
             raise
