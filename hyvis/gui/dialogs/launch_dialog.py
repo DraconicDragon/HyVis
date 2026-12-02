@@ -1,5 +1,5 @@
 """
-launch_dialog.py — Preflight verification and launch dialog.
+launch_dialog.py — Preflight / File check review and terminal launch dialog.
 Checks for unfinished runs, Hydrus connectivity, candidate & rejected counts,
 and dual preview pages before spawning terminal.
 """
@@ -7,6 +7,7 @@ and dual preview pages before spawning terminal.
 from __future__ import annotations
 
 import logging
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -19,7 +20,6 @@ from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
     QLabel,
-    QMessageBox,
     QPushButton,
     QVBoxLayout,
     QWidget,
@@ -35,13 +35,21 @@ from hyvis.db import (
     inspect_client_binding_readonly,
 )
 from hyvis.gui.base_widgets import AppButton, CopyButton, Divider
+from hyvis.gui.dialogs.message_dialog import AppMessageDialog, MessageButton, MessageIcon
 from hyvis.gui.launcher import format_cli_command_str, launch_in_external_terminal
-from hyvis.gui.theme import ButtonSize, ButtonVariant, CardTheme, ThemeSubscriberMixin
+from hyvis.gui.settings import get_gui_settings, save_gui_settings
+from hyvis.gui.theme import AppIcon, ButtonSize, ButtonVariant, CardTheme, ThemeSubscriberMixin
 from hyvis.gui.widgets import SectionCard
 from hyvis.hydrus import HydrusClient, HydrusError
-from hyvis.preflight import PagePreviewInfo, PreflightResult, inspect_preview_page, run_preflight
+from hyvis.preflight import PagePreviewInfo, PreflightCancelled, PreflightResult, inspect_preview_page, run_preflight
 
 logger = logging.getLogger(__name__)
+
+_PREFLIGHT_INFORMATIVE_TEXT = (
+    "This check is optional in the desktop GUI and is only used to display information on "
+    "which files HyVis will process (as well as providing preview ability).\n"
+    "HyVis itself will perform a separate mandatory check on its own after launch anyway."
+)
 
 
 class _ClickableLabel(QLabel):
@@ -53,54 +61,80 @@ class _ClickableLabel(QLabel):
 
 
 class _PreflightSignals(QObject):
-    progress = Signal(str, object, object)  # (stage_message, current, total)
-    success = Signal(object)  # PreflightResult
-    error = Signal(str)
+    progress = Signal(int, str, object, object)  # (generation, stage_message, current, total)
+    success = Signal(int, object)  # (generation, PreflightResult)
+    cancelled = Signal(int)  # generation
+    error = Signal(int, str)  # (generation, error_msg)
 
 
 class _PreflightWorker(QRunnable):
-    """Executes unified preflight collection and MIME filtering in a background thread."""
+    """Executes unified preflight/file query collection and MIME filtering in a background thread."""
 
-    def __init__(self, cfg: AppConfig) -> None:
+    def __init__(self, cfg: AppConfig, generation: int, cancel_event: threading.Event) -> None:
         super().__init__()
         self.cfg = cfg
+        self.generation = generation
+        self.cancel_event = cancel_event
         self.signals = _PreflightSignals()
 
     def run(self) -> None:
         try:
             result = run_preflight(
                 self.cfg,
-                progress_callback=lambda stage, cur, tot: self.signals.progress.emit(stage, cur, tot),
+                progress_callback=lambda stage, cur, tot: self.signals.progress.emit(self.generation, stage, cur, tot),
+                cancel_event=self.cancel_event,
             )
-            self.signals.success.emit(result)
+            self.signals.success.emit(self.generation, result)
+        except PreflightCancelled:
+            self.signals.cancelled.emit(self.generation)
         except Exception as exc:
-            self.signals.error.emit(str(exc))
+            if self.cancel_event.is_set():
+                self.signals.cancelled.emit(self.generation)
+            else:
+                self.signals.error.emit(self.generation, str(exc))
 
 
 class _ResumeCheckSignals(QObject):
-    success = Signal(object)  # PreflightResult (connection + preview check only)
-    error = Signal(str)
+    success = Signal(int, object)  # (generation, PreflightResult)
+    cancelled = Signal(int)  # generation
+    error = Signal(int, str)  # (generation, error_msg)
 
 
 class _ResumeCheckWorker(QRunnable):
     """Lightweight worker for resume mode: verifies Hydrus, services, & preview pages without running search queries."""
 
-    def __init__(self, cfg: AppConfig, active: ActiveRunInspection) -> None:
+    def __init__(
+        self,
+        cfg: AppConfig,
+        active: ActiveRunInspection,
+        generation: int,
+        cancel_event: threading.Event,
+    ) -> None:
         super().__init__()
         self.cfg = cfg
         self.active = active
+        self.generation = generation
+        self.cancel_event = cancel_event
         self.signals = _ResumeCheckSignals()
+
+    def _check_cancelled(self) -> None:
+        if self.cancel_event.is_set():
+            raise PreflightCancelled("Preflight / File check cancelled.")
 
     def run(self) -> None:
         try:
+            self._check_cancelled()
             client = HydrusClient(self.cfg.hydrus.api_url, self.cfg.hydrus.api_key)
             client.verify_connection()
+            self._check_cancelled()
+
             v_info = client.get_version_info()
             v_str = str(
                 v_info.get("hydrus_version") or v_info.get("client_version") or v_info.get("version") or "unknown"
             )
             api_str = str(v_info.get("api_version") or v_info.get("version") or "unknown")
 
+            self._check_cancelled()
             service_name_by_key: dict[str, str] = {}
             try:
                 raw_services = client.get_services().get("services", {})
@@ -108,8 +142,10 @@ class _ResumeCheckWorker(QRunnable):
             except Exception:
                 pass
 
+            self._check_cancelled()
             p = self.cfg.hydrus.preview
             cp = inspect_preview_page(client, p.page_name, p.page_index) if p and p.page_name else None
+            self._check_cancelled()
             rp = (
                 inspect_preview_page(client, p.rejected_page_name, p.rejected_page_index)
                 if p and p.rejected_page_name
@@ -126,9 +162,14 @@ class _ResumeCheckWorker(QRunnable):
                 candidate_preview=cp,
                 rejected_preview=rp,
             )
-            self.signals.success.emit(res)
+            self.signals.success.emit(self.generation, res)
+        except PreflightCancelled:
+            self.signals.cancelled.emit(self.generation)
         except Exception as exc:
-            self.signals.error.emit(str(exc))
+            if self.cancel_event.is_set():
+                self.signals.cancelled.emit(self.generation)
+            else:
+                self.signals.error.emit(self.generation, str(exc))
 
 
 def _parse_hydrus_version_num(v_str: str) -> int | None:
@@ -170,7 +211,7 @@ class _PreviewCheckWorker(QRunnable):
 
 
 class LaunchDialog(ThemeSubscriberMixin, QDialog):
-    """Modal preflight review and terminal launcher."""
+    """Modal preflight/file check review and terminal launcher."""
 
     def __init__(
         self,
@@ -192,6 +233,10 @@ class LaunchDialog(ThemeSubscriberMixin, QDialog):
         self._resume_result: PreflightResult | None = None
         self._result: PreflightResult | None = None
         self._conn_error_msg: str | None = None
+        self._is_checking: bool = False
+        self._check_gen: int = 0
+        self._cancel_event: threading.Event | None = None
+
         self._candidate_preview_sent = False
         self._rejected_preview_sent = False
 
@@ -202,10 +247,10 @@ class LaunchDialog(ThemeSubscriberMixin, QDialog):
 
         self._setup_ui()
 
-        if self._active_run is not None:
-            self._run_resume_check()
+        if get_gui_settings().auto_fetch_launch_metadata:
+            self._start_active_check()
         else:
-            self._run_preflight()
+            self._apply_manual_idle_state()
 
     def refresh_theme(self) -> None:
         """Automatically called by ThemeSubscriberMixin when theme changes."""
@@ -232,10 +277,21 @@ class LaunchDialog(ThemeSubscriberMixin, QDialog):
         root_layout.setSpacing(0)
 
         # 1. Connection Header & Progress Status
+        top_row = QHBoxLayout()
+        top_row.setContentsMargins(12, 12, 12, 0)
+        top_row.setSpacing(8)
+
         self.conn_label = QLabel("◌ Connecting to Hydrus...", self)
-        self.conn_label.setContentsMargins(12, 12, 12, 0)
         self.conn_label.setStyleSheet(f"font-weight: 600; color: {self.tokens.status_warning};")
-        root_layout.addWidget(self.conn_label)
+        top_row.addWidget(self.conn_label, stretch=1)
+
+        self.retry_btn = AppButton("Retry", icon=AppIcon.REFRESH, parent=self)
+        self.retry_btn.setToolTip("Retry connecting to Hydrus and checking matching files")
+        self.retry_btn.setVisible(False)
+        self.retry_btn.clicked.connect(self._start_active_check)
+        top_row.addWidget(self.retry_btn)
+
+        root_layout.addLayout(top_row)
 
         # 2. Main Scroll Area for Cards and Options
         from hyvis.gui.base_widgets import AutoResizingTextEdit, SmoothScrollArea
@@ -348,6 +404,12 @@ class LaunchDialog(ThemeSubscriberMixin, QDialog):
 
         # Candidate Files SectionCard
         self.files_card = SectionCard("Candidate Files", parent=container)
+
+        self.check_files_btn = QPushButton("⟳ Check File Metadata", self.files_card)
+        self.check_files_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.check_files_btn.clicked.connect(self._on_check_files_btn_clicked)
+        self.files_card.addHeaderWidget(self.check_files_btn)
+
         files_layout = QVBoxLayout()
         files_layout.setContentsMargins(0, 0, 0, 0)
         self.files_label = QLabel("Checking queries...", self.files_card)
@@ -524,10 +586,128 @@ class LaunchDialog(ThemeSubscriberMixin, QDialog):
     def _sync_theme_labels(self) -> None:
         if self._conn_error_msg is not None:
             self.conn_label.setStyleSheet(f"font-weight: 600; color: {self.tokens.status_danger};")
-        elif not self._result:
+        elif self._is_checking:
             self.conn_label.setStyleSheet(f"font-weight: 600; color: {self.tokens.status_warning};")
-        else:
+        elif self._result is not None:
             self.conn_label.setStyleSheet(f"font-weight: 600; color: {self.tokens.status_success};")
+        else:
+            self.conn_label.setStyleSheet(f"font-weight: 600; color: {self.tokens.text_secondary};")
+
+    def _sync_check_controls(self) -> None:
+        """Keep Retry and Check File Metadata / Cancel Check buttons synced with current check state."""
+        self.retry_btn.setVisible((not self._is_checking) and (self._conn_error_msg is not None))
+
+        if self._is_checking:
+            self.check_files_btn.setText("Cancel Check")
+            self.check_files_btn.setToolTip("Stop checking matching files in Hydrus")
+        elif self._result is not None:
+            self.check_files_btn.setText("⟳ Re-check")
+            self.check_files_btn.setToolTip("Re-query Hydrus for matching candidate files")
+        else:
+            self.check_files_btn.setText("⟳ Check File Metadata")
+            self.check_files_btn.setToolTip("Query Hydrus for matching candidate files")
+
+        self.recheck_btn.setEnabled((not self._is_checking) and (self._result is not None))
+
+    def _sync_launch_enabled(self) -> None:
+        """
+        Keep Launch in Terminal enabled during checks, manual mode, and Hydrus offline states.
+        Only block when a Hydrus client mismatch needs acknowledgement or a completed check found 0 files.
+        """
+        mismatch_blocking = self._has_client_mismatch and not self.update_binding_chk.isChecked()
+        if mismatch_blocking:
+            self.launch_btn.setEnabled(False)
+            return
+
+        is_resume = self._active_run is not None and self._active_run_action() == "resume"
+        if not is_resume and self._result is not None and len(self._result.candidate_hashes) == 0:
+            self.launch_btn.setEnabled(False)
+            return
+        if is_resume and self._active_run is not None and len(self._active_run.pending_hashes) == 0:
+            self.launch_btn.setEnabled(False)
+            return
+
+        self.launch_btn.setEnabled(True)
+
+    def _abort_active_worker(self) -> None:
+        """Invalidate current generation and signal any running worker to stop."""
+        self._check_gen += 1
+        if self._cancel_event is not None:
+            self._cancel_event.set()
+            self._cancel_event = None
+        self._is_checking = False
+
+    def _start_active_check(self) -> None:
+        if self._active_run is not None and self._active_run_action() == "resume":
+            self._run_resume_check()
+        else:
+            self._run_preflight()
+
+    def _apply_manual_idle_state(self) -> None:
+        """Initialize UI cleanly when auto-fetch before launch is disabled."""
+        self._is_checking = False
+        self._conn_error_msg = None
+        self._result = None
+        self.conn_label.setText("○ Preflight / File metadata check skipped")
+        self.conn_label.setToolTip("Preflight has been disabled in your settings.")
+        self.files_label.setToolTip("")
+        self._sync_theme_labels()
+
+        if self._active_run is not None and self._active_run_action() == "resume":
+            self._render_resume_files_summary()
+        else:
+            self.files_label.setText(
+                "Click 'Check File Metadata' to fetch matching file counts, or launch directly in the terminal."
+            )
+
+        self._reset_preview_waiting_labels("Not checked yet (manual mode).")
+        self._sync_check_controls()
+        self._sync_launch_enabled()
+
+    def _reset_preview_waiting_labels(self, status_text: str) -> None:
+        if hasattr(self, "cand_status_label"):
+            self.cand_status_label.setText(f"<span style='color: {self.tokens.text_secondary};'>{status_text}</span>")
+        if hasattr(self, "send_cand_btn"):
+            self.send_cand_btn.setEnabled(False)
+        if hasattr(self, "rej_status_label"):
+            self.rej_status_label.setText(f"<span style='color: {self.tokens.text_secondary};'>{status_text}</span>")
+        if hasattr(self, "send_rej_btn"):
+            self.send_rej_btn.setEnabled(False)
+
+    def _on_check_files_btn_clicked(self) -> None:
+        if self._is_checking:
+            self._confirm_cancel_check()
+        else:
+            self._start_active_check()
+
+    def _confirm_cancel_check(self) -> None:
+        if not self._is_checking:
+            return
+        confirmed = AppMessageDialog.confirm(
+            self,
+            "Stop Preflight / File Metadata Check?",
+            "Stop checking matching files in Hydrus?",
+            informative_text=_PREFLIGHT_INFORMATIVE_TEXT,
+            confirm_text="Stop Check",
+            confirm_icon=AppIcon.CLOSE,
+            confirm_variant=ButtonVariant.DANGER_GHOST,
+            cancel_text="Keep Waiting",
+        )
+        if confirmed and self._is_checking:
+            self._abort_active_worker()
+            self.conn_label.setText("○ Preflight / File check cancelled")
+            self.conn_label.setToolTip("")
+            self.files_label.setToolTip("")
+            self._sync_theme_labels()
+            if self._active_run is not None and self._active_run_action() == "resume":
+                self._render_resume_files_summary()
+            else:
+                self.files_label.setText(
+                    "Preflight / File check cancelled. Click 'Check File Metadata' to retry, or launch directly in the terminal."
+                )
+            self._reset_preview_waiting_labels("Preflight / File check cancelled.")
+            self._sync_check_controls()
+            self._sync_launch_enabled()
 
     def _build_launch_target(self) -> tuple[Path | None, list[str]]:
         args = self._build_effective_args()
@@ -549,11 +729,14 @@ class LaunchDialog(ThemeSubscriberMixin, QDialog):
             self.cmd_edit.setPlainText(cmd_str)
 
     def _on_active_run_action_changed(self) -> None:
+        self._abort_active_worker()
         self.update_binding_chk.blockSignals(True)
         self.update_binding_chk.setChecked(False)
         self.update_binding_chk.blockSignals(False)
         self._has_client_mismatch = False
         self.client_mismatch_card.setVisible(False)
+        self._conn_error_msg = None
+        self._result = None
 
         self._sync_command_text()
         action = self._active_run_action()
@@ -561,20 +744,22 @@ class LaunchDialog(ThemeSubscriberMixin, QDialog):
         if action == "resume":
             if self._resume_result is not None:
                 self._apply_preflight_result(self._resume_result, is_resume=True)
-            else:
+            elif get_gui_settings().auto_fetch_launch_metadata:
                 self._run_resume_check()
+            else:
+                self._apply_manual_idle_state()
         else:
             if self._fresh_result is not None:
                 self._apply_preflight_result(self._fresh_result, is_resume=False)
-            else:
+            elif get_gui_settings().auto_fetch_launch_metadata:
                 self._run_preflight()
+            else:
+                self._apply_manual_idle_state()
 
     def _on_update_binding_toggled(self, checked: bool) -> None:
         del checked
         self._sync_command_text()
-        cand_count = len(self._result.candidate_hashes) if self._result else 0
-        mismatch_blocking = self._has_client_mismatch and not self.update_binding_chk.isChecked()
-        self.launch_btn.setEnabled(cand_count > 0 and not mismatch_blocking)
+        self._sync_launch_enabled()
 
     def _update_client_mismatch_ui(self) -> bool:
         """
@@ -644,41 +829,54 @@ class LaunchDialog(ThemeSubscriberMixin, QDialog):
             self.cmd_edit.setFocus()
 
     def _run_preflight(self) -> None:
+        self._abort_active_worker()
+        self._check_gen += 1
+        gen = self._check_gen
+        cancel_ev = threading.Event()
+        self._cancel_event = cancel_ev
+        self._is_checking = True
         self._conn_error_msg = None
+        self._result = None
+
         self.conn_label.setText("◌ Connecting to Hydrus...")
-        self.conn_label.setStyleSheet(f"font-weight: 600; color: {self.tokens.status_warning};")
+        self.conn_label.setToolTip("")
+        self.files_label.setToolTip("")
+        self._sync_theme_labels()
         self.files_label.setText("Checking queries...")
-        # todo: see todo.md
-        self.launch_btn.setEnabled(True)
-        self.recheck_btn.setEnabled(False)
+        self._reset_preview_waiting_labels("Checking preview pages...")
+        self._sync_check_controls()
+        self._sync_launch_enabled()
 
-        if hasattr(self, "send_cand_btn"):
-            self.send_cand_btn.setEnabled(False)
-        if hasattr(self, "send_rej_btn"):
-            self.send_rej_btn.setEnabled(False)
-
-        worker = _PreflightWorker(self.cfg)
+        worker = _PreflightWorker(self.cfg, gen, cancel_ev)
         worker.signals.progress.connect(self._on_preflight_progress)
         worker.signals.success.connect(self._on_preflight_success)
+        worker.signals.cancelled.connect(self._on_worker_cancelled)
         worker.signals.error.connect(self._on_preflight_error)
         QThreadPool.globalInstance().start(worker)
 
     def _run_resume_check(self) -> None:
         assert self._active_run is not None
+        self._abort_active_worker()
+        self._check_gen += 1
+        gen = self._check_gen
+        cancel_ev = threading.Event()
+        self._cancel_event = cancel_ev
+        self._is_checking = True
         self._conn_error_msg = None
+        self._result = None
+
         self.conn_label.setText("◌ Checking Hydrus connection for resume...")
-        self.conn_label.setStyleSheet(f"font-weight: 600; color: {self.tokens.status_warning};")
+        self.conn_label.setToolTip("")
+        self.files_label.setToolTip("")
+        self._sync_theme_labels()
         self._render_resume_files_summary()
-        self.launch_btn.setEnabled(False)
-        self.recheck_btn.setEnabled(False)
+        self._reset_preview_waiting_labels("Checking preview pages...")
+        self._sync_check_controls()
+        self._sync_launch_enabled()
 
-        if hasattr(self, "send_cand_btn"):
-            self.send_cand_btn.setEnabled(False)
-        if hasattr(self, "send_rej_btn"):
-            self.send_rej_btn.setEnabled(False)
-
-        worker = _ResumeCheckWorker(self._effective_cfg_for_preview(), self._active_run)
+        worker = _ResumeCheckWorker(self._effective_cfg_for_preview(), self._active_run, gen, cancel_ev)
         worker.signals.success.connect(self._on_resume_check_success)
+        worker.signals.cancelled.connect(self._on_worker_cancelled)
         worker.signals.error.connect(self._on_resume_check_error)
         QThreadPool.globalInstance().start(worker)
 
@@ -705,24 +903,40 @@ class LaunchDialog(ThemeSubscriberMixin, QDialog):
             )
         self.files_label.setText("<br>".join(msg_lines))
 
-    def _on_preflight_progress(self, msg: str, cur: Any, tot: Any) -> None:
-        if self._active_run_action() == "resume":
+    def _on_preflight_progress(self, gen: int, msg: str, cur: Any, tot: Any) -> None:
+        if gen != self._check_gen or self._active_run_action() == "resume":
             return
         if tot is not None and cur is not None:
             self.conn_label.setText(f"◌ {msg} ({cur}/{tot})")
         else:
             self.conn_label.setText(f"◌ {msg}")
-        self.conn_label.setStyleSheet(f"font-weight: 600; color: {self.tokens.status_warning};")
+        self._sync_theme_labels()
 
-    def _on_preflight_success(self, result: PreflightResult) -> None:
+    def _on_preflight_success(self, gen: int, result: PreflightResult) -> None:
+        if gen != self._check_gen:
+            return
+        self._is_checking = False
+        self._cancel_event = None
         self._fresh_result = result
         if self._active_run_action() != "resume":
             self._apply_preflight_result(result, is_resume=False)
 
-    def _on_resume_check_success(self, result: PreflightResult) -> None:
+    def _on_resume_check_success(self, gen: int, result: PreflightResult) -> None:
+        if gen != self._check_gen:
+            return
+        self._is_checking = False
+        self._cancel_event = None
         self._resume_result = result
         if self._active_run_action() == "resume":
             self._apply_preflight_result(result, is_resume=True)
+
+    def _on_worker_cancelled(self, gen: int) -> None:
+        if gen != self._check_gen:
+            return
+        self._is_checking = False
+        self._cancel_event = None
+        self._sync_check_controls()
+        self._sync_launch_enabled()
 
     def _apply_preflight_result(self, result: PreflightResult, *, is_resume: bool) -> None:
         self._result = result
@@ -734,15 +948,17 @@ class LaunchDialog(ThemeSubscriberMixin, QDialog):
 
         # Connection header
         self.conn_label.setText(f"● Connected to Hydrus v{v_str} at {url}")
-        self.conn_label.setStyleSheet(f"font-weight: 600; color: {self.tokens.status_success};")
-        self.recheck_btn.setEnabled(True)
+        self.conn_label.setToolTip("")
+        self.files_label.setToolTip("")
+        self._sync_theme_labels()
 
-        mismatch_blocking = self._update_client_mismatch_ui()
+        self._update_client_mismatch_ui()
+        self._sync_check_controls()
 
         if is_resume:
             self._render_resume_files_summary()
             self._update_preview_ui()
-            self.launch_btn.setEnabled(cand_count > 0 and not mismatch_blocking)
+            self._sync_launch_enabled()
             return
 
         # Candidate and Rejected Files summary (fresh run)
@@ -750,7 +966,7 @@ class LaunchDialog(ThemeSubscriberMixin, QDialog):
             self.files_label.setText(
                 f"<span style='color: {self.tokens.status_warning};'>No candidate files matched your queries. Nothing to process.</span>"
             )
-            self.launch_btn.setEnabled(False)
+            self._sync_launch_enabled()
             return
 
         multiframe_count = sum(
@@ -781,32 +997,41 @@ class LaunchDialog(ThemeSubscriberMixin, QDialog):
         self.files_label.setText("<br>".join(msg_lines))
 
         self._update_preview_ui()
-        self.launch_btn.setEnabled(cand_count > 0 and not mismatch_blocking)
+        self._sync_launch_enabled()
 
-    def _on_preflight_error(self, err_msg: str) -> None:
-        if self._active_run_action() == "resume":
+    def _on_preflight_error(self, gen: int, err_msg: str) -> None:
+        if gen != self._check_gen or self._active_run_action() == "resume":
             return
+        self._is_checking = False
+        self._cancel_event = None
         self._conn_error_msg = err_msg
-        self.conn_label.setText("▲ Could not reach Hydrus Client API")
-        self.conn_label.setStyleSheet(f"font-weight: 600; color: {self.tokens.status_danger};")
-        self.files_label.setText(f"<span style='color: {self.tokens.status_danger};'>{err_msg}</span>")
-        self.launch_btn.setEnabled(False)
-        self.recheck_btn.setEnabled(True)
+        self._result = None
 
-    def _on_resume_check_error(self, err_msg: str) -> None:
-        if self._active_run_action() != "resume":
+        self.conn_label.setText("▲ Could not reach Hydrus Client API")
+        self.conn_label.setToolTip(err_msg)
+        self.files_label.setText(
+            f"<span style='color: {self.tokens.status_danger};'>Unavailable: could not reach Hydrus Client API.</span>"
+        )
+        self.files_label.setToolTip(err_msg)
+        self._reset_preview_waiting_labels("Unavailable while Hydrus is unreachable.")
+        self._sync_theme_labels()
+        self._sync_check_controls()
+        self._sync_launch_enabled()
+
+    def _on_resume_check_error(self, gen: int, err_msg: str) -> None:
+        if gen != self._check_gen or self._active_run_action() != "resume":
             return
+        self._is_checking = False
+        self._cancel_event = None
         self._conn_error_msg = err_msg
-        is_infer_only = self._active_run is not None and self._active_run.run.mode == RunMode.INFER_ONLY
-        self.conn_label.setText("▲ Could not reach Hydrus Client API")
-        self.conn_label.setStyleSheet(f"font-weight: 600; color: {self.tokens.status_danger};")
-        self.recheck_btn.setEnabled(True)
+        self._result = None
 
-        # Resuming an --infer-only run can proceed offline using cached file paths
-        if is_infer_only and self._active_run and self._active_run.pending_hashes:
-            self.launch_btn.setEnabled(True)
-        else:
-            self.launch_btn.setEnabled(False)
+        self.conn_label.setText("▲ Could not reach Hydrus Client API")
+        self.conn_label.setToolTip(err_msg)
+        self._reset_preview_waiting_labels("Unavailable while Hydrus is unreachable.")
+        self._sync_theme_labels()
+        self._sync_check_controls()
+        self._sync_launch_enabled()
 
     def _update_preview_ui(self) -> None:
         """Render candidate and rejected preview status labels and buttons."""
@@ -918,12 +1143,17 @@ class LaunchDialog(ThemeSubscriberMixin, QDialog):
             self._update_preview_ui()
 
         self.recheck_btn.setText("⟳ Re-check")
-        self.recheck_btn.setEnabled(True)
+        self.recheck_btn.setEnabled((not self._is_checking) and (self._result is not None))
 
     def _on_preview_check_error(self, err_msg: str) -> None:
         self.recheck_btn.setText("⟳ Re-check")
-        self.recheck_btn.setEnabled(True)
-        QMessageBox.warning(self, "Preview Check Failed", f"Could not check preview pages:\n\n{err_msg}")
+        self.recheck_btn.setEnabled((not self._is_checking) and (self._result is not None))
+        AppMessageDialog.warning(
+            self,
+            "Preview Check Failed",
+            "Could not check preview pages.",
+            detailed_text=err_msg,
+        )
 
     def _send_preview_to_hydrus(
         self,
@@ -952,16 +1182,19 @@ class LaunchDialog(ThemeSubscriberMixin, QDialog):
 
             live_info = inspect_preview_page(hydrus, page_name, page_index)
             if live_info is not None and live_info.status == "dirty" and can_close:
-                ans = QMessageBox.question(
+                proceed = AppMessageDialog.confirm(
                     self,
                     "Preview Page Not Empty",
-                    f"Page '{page_name}' is not empty (currently holds {live_info.num_files} file(s)).\n\n"
-                    "HyVis would like to close the existing page and open a new preview page in its place.\n\n"
-                    "Do you want to proceed?",
-                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
-                    QMessageBox.StandardButton.Cancel,
+                    f"Page '{page_name}' is not empty (currently holds {live_info.num_files} file(s)).",
+                    informative_text=(
+                        "HyVis would like to close the existing page and open a new preview page in its place.\n\n"
+                        "Do you want to proceed?"
+                    ),
+                    confirm_text="Replace Page",
+                    confirm_variant=ButtonVariant.PRIMARY,
+                    cancel_text="Cancel",
                 )
-                if ans != QMessageBox.StandardButton.Yes:
+                if not proceed:
                     send_btn.setText(f"{btn_prefix} {label} ({count} files)")
                     send_btn.setEnabled(True)
                     return
@@ -999,7 +1232,7 @@ class LaunchDialog(ThemeSubscriberMixin, QDialog):
             send_btn.setText(f"👁 Re-send {label} ({count} files)")
             send_btn.setEnabled(True)
         except HydrusError as exc:
-            QMessageBox.warning(self, f"{label} Setup Failed", str(exc))
+            AppMessageDialog.warning(self, f"{label} Setup Failed", str(exc))
             send_btn.setText(f"{btn_prefix} {label} ({count} files)")
             send_btn.setEnabled(True)
 
@@ -1039,46 +1272,115 @@ class LaunchDialog(ThemeSubscriberMixin, QDialog):
         args.append("--no-preview")
         return args
 
+    def reject(self) -> None:
+        """Confirm before closing if a background Hydrus file check is currently in flight."""
+        if self._is_checking:
+            confirmed = AppMessageDialog.confirm(
+                self,
+                "Cancel Preflight / File Metadata Check?",
+                "Preflight / File check is still running. Close the Launch dialog and stop checking?",
+                informative_text=_PREFLIGHT_INFORMATIVE_TEXT,
+                confirm_text="Stop & Close",
+                confirm_icon=AppIcon.CLOSE,
+                confirm_variant=ButtonVariant.DANGER_GHOST,
+                cancel_text="Keep Waiting",
+            )
+            if not confirmed:
+                return
+            self._abort_active_worker()
+        super().reject()
+
     def _on_launch_clicked(self) -> None:
-        # Confirm before clearing an unfinished run
+        # 1. Confirm if file check is running or Hydrus was unreachable
+        if self._is_checking:
+            proceed = AppMessageDialog.confirm(
+                self,
+                "Preflight / File Check Still Running",
+                "HyVis is still checking matching files in Hydrus. Launch in terminal anyway? This is safe to do.",
+                informative_text=_PREFLIGHT_INFORMATIVE_TEXT,
+                confirm_text="Launch Anyway",
+                confirm_icon=AppIcon.CHECK,
+                confirm_variant=ButtonVariant.PRIMARY,
+                cancel_text="Wait",
+            )
+            if not proceed:
+                return
+        elif self._conn_error_msg is not None:
+            is_infer_only_resume = (
+                self._active_run is not None
+                and self._active_run_action() == "resume"
+                and self._active_run.run.mode == RunMode.INFER_ONLY
+            )
+            if not is_infer_only_resume:
+                if self.cfg.hydrus.no_wait:
+                    info_text = (
+                        "Note: 'Fail Fast (No Wait)' is enabled, so HyVis will exit immediately in the terminal "
+                        "if Hydrus is still unreachable."
+                    )
+                else:
+                    info_text = (
+                        "With 'Fail Fast (No Wait)' disabled, HyVis will wait in the terminal until Hydrus "
+                        "becomes reachable and then proceed automatically."
+                    )
+                proceed = AppMessageDialog.confirm(
+                    self,
+                    "Hydrus Not Reachable",
+                    "Could not reach the Hydrus Client API. Launch HyVis in the terminal anyway?",
+                    informative_text=info_text,
+                    icon=MessageIcon.WARNING,
+                    confirm_text="Launch Anyway",
+                    confirm_icon=AppIcon.CHECK,
+                    confirm_variant=ButtonVariant.PRIMARY,
+                    cancel_text="Cancel",
+                )
+                if not proceed:
+                    return
+
+        # 2. Confirm before clearing an unfinished run
         if self._active_run is not None and self._active_run_action() == "discard":
             pending_n = len(self._active_run.pending_hashes)
-            ans = QMessageBox.warning(
+            proceed = AppMessageDialog.confirm(
                 self,
                 "Confirm Discard Unfinished Run",
-                f"Are you sure you want to discard the unfinished run from {self._active_run.run.started_at}?\n\n"
-                f"{pending_n} file(s) had not finished inference yet.\n"
-                "Only proceed if no HyVis process is currently running in another terminal.\n\n"
-                "This will clear the unfinished run state and start a fresh run with your current configuration.",
-                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
-                QMessageBox.StandardButton.Cancel,
+                f"Discard the unfinished run from {self._active_run.run.started_at}?",
+                informative_text=(
+                    f"{pending_n} file(s) had not finished inference yet.\n"
+                    "Only proceed if no HyVis process is currently running in another terminal.\n\n"
+                    "This will clear the unfinished run state and start a fresh run with your current configuration."
+                ),
+                icon=MessageIcon.WARNING,
+                confirm_text="Discard & Start New",
+                confirm_icon=AppIcon.DELETE,
+                confirm_variant=ButtonVariant.DANGER,
+                cancel_text="Cancel",
             )
-            if ans != QMessageBox.StandardButton.Yes:
+            if not proceed:
                 return
 
-        from hyvis.gui.settings import get_gui_settings, save_gui_settings
-
+        # 3. Backup reminder
         settings = get_gui_settings()
         if settings.prompt_backup_before_launch:
-            msg_box = QMessageBox(self)
-            msg_box.setIcon(QMessageBox.Icon.Warning)
-            msg_box.setWindowTitle("Hydrus Backup Reminder")
-            msg_box.setText("It is strongly recommended to create or update your Hydrus backup.")
-            msg_box.setInformativeText("Are you ready to proceed with launching?")
-            msg_box.setStandardButtons(QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel)
-            msg_box.setDefaultButton(QMessageBox.StandardButton.Cancel)
-
-            dont_ask_cb = QCheckBox("Don't remind again", msg_box)
-            msg_box.setCheckBox(dont_ask_cb)
-
-            if msg_box.exec() != QMessageBox.StandardButton.Yes:
+            dlg = AppMessageDialog(
+                "Hydrus Backup Reminder",
+                "It is strongly recommended to create or update your Hydrus backup.",
+                informative_text="Are you ready to proceed with launching?",
+                icon=MessageIcon.WARNING,
+                checkbox_text="Don't remind again",
+                buttons=[
+                    MessageButton("launch", "Launch", icon=AppIcon.CHECK, variant=ButtonVariant.PRIMARY),
+                    MessageButton("cancel", "Cancel", icon=AppIcon.CANCEL, default=True),
+                ],
+                cancel_id="cancel",
+                parent=self,
+            )
+            if dlg.exec() != QDialog.DialogCode.Accepted:
                 return
 
-            if dont_ask_cb.isChecked():
+            if dlg.is_checked():
                 settings.prompt_backup_before_launch = False
                 save_gui_settings(settings)
 
-        # Launch using custom edited command or default auto-generated args
+        # 4. Launch using custom edited command or default auto-generated args
         if self.manual_cmd_chk.isChecked():
             import shlex
 
@@ -1086,7 +1388,7 @@ class LaunchDialog(ThemeSubscriberMixin, QDialog):
             try:
                 cmd_parts = shlex.split(raw_str)
             except Exception as exc:
-                QMessageBox.warning(
+                AppMessageDialog.warning(
                     self,
                     "Invalid Command Syntax",
                     f"Could not parse the command line string:\n\n{exc}\n\nCheck for unclosed quotes or syntax errors.",
@@ -1094,7 +1396,7 @@ class LaunchDialog(ThemeSubscriberMixin, QDialog):
                 return
 
             if not cmd_parts:
-                QMessageBox.warning(self, "Empty Command", "The command line is empty.")
+                AppMessageDialog.warning(self, "Empty Command", "The command line is empty.")
                 return
 
             ok = launch_in_external_terminal(raw_command=cmd_parts)
@@ -1103,11 +1405,12 @@ class LaunchDialog(ThemeSubscriberMixin, QDialog):
             ok = launch_in_external_terminal(target_cfg, extra_args)
 
         if ok:
+            self._abort_active_worker()
             self.accept()
         else:
-            QMessageBox.warning(
+            AppMessageDialog.warning(
                 self,
                 "Terminal Launch Failed",
-                "Could not detect or launch an external terminal window automatically.\n\n"
-                "The command has been copied to your clipboard instead.",
+                "Could not detect or launch an external terminal window automatically.",
+                informative_text="The command has been copied to your clipboard instead.",
             )

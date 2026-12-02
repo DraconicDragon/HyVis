@@ -18,26 +18,22 @@ def _parse_version_number(value: str) -> int | None:
 # region Hydrus connection helpers
 
 
-def connect_hydrus(cfg: Any) -> tuple[Any, dict[str, str], str, str, str]:
+async def connect_hydrus(
+    cfg: Any,
+    *,
+    wait_for_hydrus: bool = False,
+    wait_interval: float = 5.0,
+) -> tuple[Any, dict[str, str], str, str, str]:
     """
     Connect to Hydrus, verify the key, and return:
         (hydrus_client, service_name_by_key, hydrus_version, api_version, boot_time)
-    Exits on connection failure.
+    Waits for Hydrus to become reachable if `wait_for_hydrus` is True; exits on auth/API errors.
     """
-    from hyvis.hydrus import HydrusClient, HydrusConnectionError, HydrusError
+    from hyvis.hydrus import HydrusClient, HydrusConnectionError, HydrusError, wait_for_hydrus_reconnect
 
     hydrus = HydrusClient(cfg.hydrus.api_url, cfg.hydrus.api_key)
 
-    print(_c("Connecting to Hydrus...", DIM), end="\r", flush=True)
-    try:
-        hydrus.verify_connection()
-    except HydrusConnectionError as exc:
-        original_exc: Exception = exc.original
-        logger.debug("Hydrus connection verification failed", exc_info=original_exc)
-        print(" " * 40, end="\r")
-        print(_c(f"ERROR: {exc}", RED), file=sys.stderr)
-        sys.exit(1)
-    except HydrusError as exc:
+    def _exit_on_api_error(exc: HydrusError) -> None:
         original_exc: Exception | bool = getattr(exc, "original", True)
         logger.debug("Hydrus API validation failed", exc_info=original_exc)
         print(" " * 40, end="\r")
@@ -53,6 +49,30 @@ def connect_hydrus(cfg: Any) -> tuple[Any, dict[str, str], str, str, str]:
         else:
             print(_c(f"ERROR: Hydrus API error: {exc}", RED), file=sys.stderr)
         sys.exit(1)
+
+    print(_c("Connecting to Hydrus...", DIM), end="\r", flush=True)
+    try:
+        hydrus.verify_connection()
+    except HydrusConnectionError as exc:
+        original_exc: Exception = exc.original
+        logger.debug("Hydrus connection verification failed", exc_info=original_exc)
+        print(" " * 40, end="\r")
+        print(_c(f"ERROR: {exc}", RED), file=sys.stderr)
+        if not wait_for_hydrus:
+            sys.exit(1)
+
+        print()
+        logger.warning("Hydrus unreachable at startup (%s). Waiting for connection...", exc)
+        try:
+            await wait_for_hydrus_reconnect(
+                hydrus,
+                wait_interval,
+                resume_message="Connected successfully! Proceeding.",
+            )
+        except HydrusError as api_exc:
+            _exit_on_api_error(api_exc)
+    except HydrusError as exc:
+        _exit_on_api_error(exc)
 
     hydrus_version = api_version = boot_time = "unknown"
 

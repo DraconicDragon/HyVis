@@ -726,7 +726,12 @@ class HydrusConfig(StrictBaseModel):
     no_wait: bool = Field(
         default=False,
         title="Fail Fast (No Wait)",
-        description="Do not wait for Hydrus if it is offline or unreachable; fail fast instead.",
+        description=(
+            "Do not wait for Hydrus when it is offline or unreachable.\n\n"
+            "• Enabled: Exits immediately if Hydrus cannot be reached at startup, and suspends immediately "
+            "if connection is lost during the tag-push phase.\n"
+            "• Disabled: Waits and periodically retries until Hydrus becomes reachable again (both at startup and during pushing)."
+        ),
     )
 
     tag_queries: list[TagQueryConfig] = Field(

@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+import asyncio
 import functools
 import logging
+import sys
+import time
 from collections.abc import Callable
 from datetime import UTC, datetime
 from http import HTTPStatus
@@ -11,6 +14,7 @@ import hydrus_api
 import hydrus_api.utils
 
 from hyvis.config import AppConfig, PageQueryConfig, TagQueryConfig, is_supported_mime
+from hyvis.logging_utils import GREEN, YELLOW, _c
 
 if TYPE_CHECKING:
     from hyvis.db import TagActionType
@@ -385,21 +389,35 @@ class HydrusClient:
                 ) from exc
             raise
 
-    def collect_candidate_hashes(self, queries: list[TagQueryConfig]) -> tuple[set[str], list[int]]:
+    def collect_candidate_hashes(
+        self,
+        queries: list[TagQueryConfig],
+        *,
+        cancel_check: Callable[[], None] | None = None,
+    ) -> tuple[set[str], list[int]]:
         """Union results from all configured tag queries. Returns (union_hashes, list_of_counts)."""
         result: set[str] = set()
         counts: list[int] = []
         for query in queries:
+            if cancel_check is not None:
+                cancel_check()
             hashes = self.search_files(query)
             counts.append(len(hashes))
             result |= hashes
         return result, counts
 
-    def collect_page_hashes(self, queries: list[PageQueryConfig]) -> tuple[set[str], list[int]]:
+    def collect_page_hashes(
+        self,
+        queries: list[PageQueryConfig],
+        *,
+        cancel_check: Callable[[], None] | None = None,
+    ) -> tuple[set[str], list[int]]:
         """Union results from all configured page queries. Returns (union_hashes, list_of_counts)."""
         result: set[str] = set()
         counts: list[int] = []
         for query in queries:
+            if cancel_check is not None:
+                cancel_check()
             hashes = self.search_page(query)
             counts.append(len(hashes))
             result |= hashes
@@ -640,3 +658,40 @@ def format_boot_time(timestamp: float) -> str:
     """Format a Hydrus boot_time value for display."""
     dt = datetime.fromtimestamp(timestamp, tz=UTC)
     return dt.astimezone().strftime("%Y-%m-%d %H:%M:%S %Z")
+
+
+async def wait_for_hydrus_reconnect(
+    hydrus: HydrusClient,
+    wait_interval: float = 5.0,
+    *,
+    resume_message: str = "Connected successfully! Resuming.",
+) -> None:
+    """Block execution until Hydrus is reachable again. Raises immediately on 401/403 auth errors."""
+
+    start_time = time.monotonic()
+    while True:
+        elapsed = int(time.monotonic() - start_time)
+        m, s = divmod(elapsed, 60)
+        time_str = f"{m:02d}:{s:02d}" if m > 0 else f"{s}s"
+        msg = f"  Waiting for Hydrus... ({time_str} elapsed; checking every {wait_interval}s; Ctrl+C to abort)"
+
+        sys.stdout.write(f"\r{_c(msg, YELLOW)}{' ' * 5}")
+        sys.stdout.flush()
+
+        try:
+            await asyncio.sleep(wait_interval)
+            hydrus.verify_connection()
+            sys.stdout.write(f"\r{' ' * 80}\r")
+            print(_c(f"\n  {resume_message}", GREEN))
+            return
+        except (KeyboardInterrupt, asyncio.CancelledError):
+            sys.stdout.write("\n")
+            raise KeyboardInterrupt
+        except HydrusAPIError as exc:
+            if exc.status_code in (401, 403):
+                sys.stdout.write("\n")
+                raise
+        except HydrusConnectionError:
+            pass
+        except Exception:
+            pass

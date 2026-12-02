@@ -82,6 +82,9 @@ class GuiSettings(BaseModel):
     startup_behavior: StartupBehavior = StartupBehavior.TEMPLATE
     custom_preset_path: str | None = None
     auto_connect_hydrus: bool = True
+
+    # Launch / UI Preflight behaviour
+    auto_fetch_launch_metadata: bool = True
     prompt_backup_before_launch: bool = True
 
     # History & Recent Files (MRU, max 10)

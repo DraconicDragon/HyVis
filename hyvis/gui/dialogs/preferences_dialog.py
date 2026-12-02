@@ -93,7 +93,7 @@ class PreferencesDialog(QDialog):
         layout.setContentsMargins(0, 12, 0, 12)
         layout.setSpacing(12)
 
-        # 1. Startup & Presets Card
+        # region Startup & Presets
         self.startup_card = SectionCard("Startup & Loading", parent=container)
         startup_layout = QFormLayout()
         startup_layout.setSpacing(8)
@@ -118,13 +118,30 @@ class PreferencesDialog(QDialog):
         self.auto_connect_chk = QCheckBox("Automatically connect to Hydrus when credentials exist", container)
         startup_layout.addRow("", self.auto_connect_chk)
 
-        self.backup_reminder_chk = QCheckBox("Remind to backup Hydrus database before launching", container)
-        startup_layout.addRow("", self.backup_reminder_chk)
-
         self.startup_card.setContentLayout(startup_layout)
         layout.addWidget(self.startup_card)
 
-        # 2. Number Inputs & Precision Card
+        # region Launch / Preflight
+        self.launch_card = SectionCard("Launch / Preflight", parent=container)
+        launch_layout = QFormLayout()
+        launch_layout.setSpacing(8)
+
+        self.auto_fetch_metadata_chk = QCheckBox("Auto-fetch file metadata before launch (preflight)", container)
+        self.auto_fetch_metadata_chk.setToolTip(
+            "When enabled, opening the Launch dialog automatically queries Hydrus for matching file counts, "
+            "rejected MIME counts, and preview page status.\n\n"
+            "When disabled, the automatic query process will not run. "
+            "A button will show with which you can manually start the process."
+        )
+        launch_layout.addRow("", self.auto_fetch_metadata_chk)
+
+        self.backup_reminder_chk = QCheckBox("Remind to backup Hydrus database before launching", container)
+        launch_layout.addRow("", self.backup_reminder_chk)
+
+        self.launch_card.setContentLayout(launch_layout)
+        layout.addWidget(self.launch_card)
+
+        # region Thresh, Precision
         self.spinbox_card = SectionCard("Threshold Precision & Increments", parent=container)
         spin_layout = QFormLayout()
         spin_layout.setSpacing(8)
@@ -147,7 +164,7 @@ class PreferencesDialog(QDialog):
         self.spinbox_card.setContentLayout(spin_layout)
         layout.addWidget(self.spinbox_card)
 
-        # 3. Appearance Card
+        # region Appearance / Theme
         self.appearance_card = SectionCard("Appearance", parent=container)
         appearance_layout = QFormLayout()
         appearance_layout.setSpacing(8)
@@ -170,7 +187,7 @@ class PreferencesDialog(QDialog):
         self.appearance_card.setContentLayout(appearance_layout)
         layout.addWidget(self.appearance_card)
 
-        # 4. Developer Options Card
+        # region Dev Options
         self.dev_card = SectionCard("Developer", parent=container)
         dev_layout = QFormLayout()
         dev_layout.setSpacing(8)
@@ -224,23 +241,26 @@ class PreferencesDialog(QDialog):
         root.addLayout(btn_row)
 
     def _load_from_settings(self) -> None:
-        # 1. Startup behavior
+        # Startup behavior
         idx = self.startup_combo.findData(self.settings.startup_behavior)
         self.startup_combo.setCurrentIndex(max(idx, 0))
 
         self.preset_path_picker.setText(self.settings.custom_preset_path or "")
         self.auto_connect_chk.setChecked(self.settings.auto_connect_hydrus)
-        self.backup_reminder_chk.setChecked(self.settings.prompt_backup_before_launch)
         self._on_startup_behavior_changed()
 
-        # 2. Spinboxes
+        # Launch / Preflight
+        self.auto_fetch_metadata_chk.setChecked(self.settings.auto_fetch_launch_metadata)
+        self.backup_reminder_chk.setChecked(self.settings.prompt_backup_before_launch)
+
+        # Spinboxes
         self.decimals_spin.setValue(self.settings.spinbox_decimals)
         self.step_spin.setValue(self.settings.spinbox_step)
 
-        # 3. Appearance
+        # Appearance
         self._sync_appearance_combos(self._initial_theme, self._initial_accent)
 
-        # 4. Developer
+        # Developer
         self.dev_discard_chk.setChecked(self.settings.dev_auto_discard_unsaved)
 
     def _sync_appearance_combos(self, theme_id: str, accent_hex: str | None) -> None:
@@ -332,6 +352,8 @@ class PreferencesDialog(QDialog):
         self.settings.startup_behavior = behavior
         self.settings.custom_preset_path = self.preset_path_picker.text().strip() or None
         self.settings.auto_connect_hydrus = self.auto_connect_chk.isChecked()
+
+        self.settings.auto_fetch_launch_metadata = self.auto_fetch_metadata_chk.isChecked()
         self.settings.prompt_backup_before_launch = self.backup_reminder_chk.isChecked()
 
         self.settings.theme = str(self.theme_combo.currentData() or "system")

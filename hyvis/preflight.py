@@ -6,6 +6,7 @@ Used by both the CLI and the Desktop GUI launch dialog.
 from __future__ import annotations
 
 import logging
+import threading
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Literal
@@ -17,6 +18,10 @@ logger = logging.getLogger(__name__)
 
 ProgressCallback = Callable[[str, int | None, int | None], None]
 PreviewStatus = Literal["ready", "dirty", "will_create"]
+
+
+class PreflightCancelled(Exception):
+    """Raised when an ongoing preflight check is cancelled by the user."""
 
 
 @dataclass(frozen=True)
@@ -96,13 +101,19 @@ def run_preflight(
     hydrus: HydrusClient | None = None,
     extra_hashes: list[str] | None = None,
     progress_callback: ProgressCallback | None = None,
+    cancel_event: threading.Event | None = None,
 ) -> PreflightResult:
     """
     Run candidate collection, MIME filtering, and preview inspections.
     Reports progress via progress_callback(stage_name, current, total).
     """
 
+    def _check_cancelled() -> None:
+        if cancel_event is not None and cancel_event.is_set():
+            raise PreflightCancelled("Preflight cancelled.")
+
     def _report(stage: str, cur: int | None = None, tot: int | None = None) -> None:
+        _check_cancelled()
         if progress_callback is not None:
             progress_callback(stage, cur, tot)
 
@@ -111,6 +122,7 @@ def run_preflight(
     # 1. Connection & Version Verification
     _report("Verifying Hydrus connection...")
     client.verify_connection()
+    _check_cancelled()
 
     v_info = client.get_version_info()
     v_str = str(v_info.get("hydrus_version") or v_info.get("client_version") or v_info.get("version") or "unknown")
@@ -127,6 +139,7 @@ def run_preflight(
     except Exception as exc:
         logger.debug("Hydrus get_client_info skipped/failed during preflight: %s", exc)
 
+    _check_cancelled()
     service_name_by_key: dict[str, str] = {}
     try:
         raw_services = client.get_services().get("services", {})
@@ -141,11 +154,17 @@ def run_preflight(
     page_counts: list[int] = []
 
     if cfg.hydrus.tag_queries:
-        tq_hashes, tag_counts = client.collect_candidate_hashes(cfg.hydrus.tag_queries)
+        tq_hashes, tag_counts = client.collect_candidate_hashes(
+            cfg.hydrus.tag_queries,
+            cancel_check=_check_cancelled,
+        )
         raw_hashes |= tq_hashes
 
     if cfg.hydrus.page_queries:
-        pq_hashes, page_counts = client.collect_page_hashes(cfg.hydrus.page_queries)
+        pq_hashes, page_counts = client.collect_page_hashes(
+            cfg.hydrus.page_queries,
+            cancel_check=_check_cancelled,
+        )
         raw_hashes |= pq_hashes
 
     all_hashes = sorted(raw_hashes)
@@ -199,6 +218,7 @@ def run_preflight(
         _report("Checking preview pages...")
         p = cfg.hydrus.preview
         candidate_preview = inspect_preview_page(client, p.page_name, p.page_index)
+        _check_cancelled()
         rejected_preview = inspect_preview_page(client, p.rejected_page_name, p.rejected_page_index)
 
     _report("Preflight complete.")

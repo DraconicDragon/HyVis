@@ -11,42 +11,14 @@ Features:
 
 from __future__ import annotations
 
-import asyncio
 import logging
-import sys
-import time
 
 from hyvis.db import Database
-from hyvis.hydrus import HydrusClient, HydrusConnectionError, HydrusError
-from hyvis.logging_utils import GREEN, RED, YELLOW, _c
+from hyvis.hydrus import HydrusClient, HydrusConnectionError, HydrusError, wait_for_hydrus_reconnect
+from hyvis.logging_utils import RED, _c
 from hyvis.progress import Progress
 
 logger = logging.getLogger(__name__)
-
-
-async def _wait_for_hydrus_reconnect(hydrus: HydrusClient, wait_interval: float) -> None:
-    """Block execution until Hydrus is reachable again."""
-    start_time = time.monotonic()
-    while True:
-        elapsed = int(time.monotonic() - start_time)
-        m, s = divmod(elapsed, 60)
-        time_str = f"{m:02d}:{s:02d}" if m > 0 else f"{s}s"
-        msg = f"  Waiting for Hydrus... ({time_str} elapsed; checking every {wait_interval}s; Ctrl+C to abort)"
-
-        sys.stdout.write(f"\r{_c(msg, YELLOW)}{' ' * 5}")
-        sys.stdout.flush()
-
-        try:
-            await asyncio.sleep(wait_interval)
-            hydrus.verify_connection()
-            sys.stdout.write(f"\r{' ' * 80}\r")
-            print(_c("\n  Connected successfully! Resuming push.", GREEN))
-            return
-        except (KeyboardInterrupt, asyncio.CancelledError):
-            sys.stdout.write("\n")
-            raise KeyboardInterrupt
-        except Exception:
-            pass
 
 
 async def drain_push_queue(
@@ -98,7 +70,11 @@ async def drain_push_queue(
                     if wait_for_hydrus:
                         print(_c("\n  Hydrus connection lost during push.", RED))
                         logger.warning("Hydrus connection lost during push: %s. Pausing to reconnect...", exc)
-                        await _wait_for_hydrus_reconnect(hydrus, wait_interval)
+                        await wait_for_hydrus_reconnect(
+                            hydrus,
+                            wait_interval,
+                            resume_message="Connected successfully! Resuming push.",
+                        )
                         break  # Retry remaining items in next iteration
                     else:
                         logger.warning("Hydrus offline. Suspending push: %s", exc)
