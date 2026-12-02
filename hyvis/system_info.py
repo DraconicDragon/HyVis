@@ -196,10 +196,6 @@ def get_system_info() -> list[DependencyGroup]:
         DependencyInfo("OS / Platform", os_name, summary="Operating system platform and kernel architecture"),
     ]
 
-    pyside_ver, pyside_inst, pyside_sum = _get_dist_info("PySide6")
-    if pyside_inst:
-        system_items.append(DependencyInfo("PySide6", pyside_ver, is_installed=True, summary=pyside_sum))
-
     # 2. Core Dependencies
     vibe_ver, vibe_inst, vibe_sum = _get_dist_info("vibe")
 
@@ -252,10 +248,17 @@ def get_system_info() -> list[DependencyGroup]:
         ver, inst, summary = _get_dist_info(pkg_name)
         backend_items.append(DependencyInfo(pkg_name, ver, is_installed=inst, summary=summary))
 
+    # 4. UI
+    ui_items = []
+    for pkg_name in ("PySide6-Essentials", "qtawesome"):
+        ver, inst, summary = _get_dist_info(pkg_name)
+        ui_items.append(DependencyInfo(pkg_name, ver, is_installed=inst, summary=summary))
+
     return [
         DependencyGroup("System & Runtime", system_items),
         DependencyGroup("Core Dependencies", core_items),
         DependencyGroup("Inference & Backends", backend_items),
+        DependencyGroup("User Interface", ui_items),
     ]
 
 
