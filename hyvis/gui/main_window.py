@@ -390,14 +390,14 @@ class MainWindow(ThemeSubscriberMixin, QMainWindow):
 
         self.app_title_label = QLabel(self.top_bar_widget)
         top_bar.addWidget(self.app_title_label)
-        top_bar.addSpacing(4)
+        top_bar.addSpacing(8)
 
         top_divider = Divider(self.top_bar_widget, QFrame.Shape.VLine, thickness=1)
         top_bar.addWidget(top_divider)
 
         quick_bar = QHBoxLayout()
         quick_bar.setContentsMargins(0, 0, 0, 0)
-        quick_bar.setSpacing(6)
+        quick_bar.setSpacing(1)
 
         self.save_btn = AppButton(
             "Save",
