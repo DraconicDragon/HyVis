@@ -51,15 +51,14 @@ def _build_nord_palette(_: QPalette) -> QPalette:
     pal = QPalette()
     pal.setColor(QPalette.ColorRole.Window, QColor("#2e3440"))
     pal.setColor(QPalette.ColorRole.WindowText, QColor("#eceff4"))
-    pal.setColor(QPalette.ColorRole.Base, QColor("#eff1f5"))
-
+    pal.setColor(QPalette.ColorRole.Base, QColor("#242933"))
     pal.setColor(QPalette.ColorRole.AlternateBase, QColor("#3b4252"))
     pal.setColor(QPalette.ColorRole.Text, QColor("#eceff4"))
-    pal.setColor(QPalette.ColorRole.Button, QColor("#ccd0da"))
+    pal.setColor(QPalette.ColorRole.Button, QColor("#3b4252"))
     pal.setColor(QPalette.ColorRole.ButtonText, QColor("#eceff4"))
     pal.setColor(QPalette.ColorRole.Mid, QColor("#4c566a"))
     pal.setColor(QPalette.ColorRole.Highlight, QColor("#88c0d0"))
-    pal.setColor(QPalette.ColorRole.HighlightedText, QColor("#eff1f5"))
+    pal.setColor(QPalette.ColorRole.HighlightedText, QColor("#2e3440"))
     pal.setColor(QPalette.ColorRole.PlaceholderText, QColor("#7b88a1"))
     _set_disabled_text_colors(pal, "#7b88a1")
     return pal
@@ -116,7 +115,7 @@ def _build_latte_palette(_: QPalette) -> QPalette:
     pal.setColor(QPalette.ColorRole.ButtonText, QColor("#4c4f69"))
     pal.setColor(QPalette.ColorRole.Mid, QColor("#bcc0cc"))
     pal.setColor(QPalette.ColorRole.Highlight, QColor("#1e66f5"))
-    pal.setColor(QPalette.ColorRole.HighlightedText, QColor("#ffffff"))
+    pal.setColor(QPalette.ColorRole.HighlightedText, QColor("#eff1f5"))
     pal.setColor(QPalette.ColorRole.PlaceholderText, QColor("#8c8fa1"))
     _set_disabled_text_colors(pal, "#8c8fa1")
     return pal
