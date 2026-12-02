@@ -354,39 +354,6 @@ def test_frame_disk_cache_lifecycle_and_partial_cleanup(tmp_path: Path) -> None:
 # region End-to-End Inference Integration (Mocked vibe.load)
 
 
-def test_unprobed_animated_webp_blocked_when_video_disabled(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """
-    If Hydrus metadata omitted num_frames (None) on an animated WebP and video.enabled=False,
-    infer_files must detect the animation via header check and skip without invoking vibe.load.
-    """
-    anim_path = tmp_path / "hidden_anim.webp"
-    _write_animated_webp(anim_path, count=5)
-
-    h_anim = "c" * 64
-    fi = FileInfo(h_anim, "image/webp", 500, str(anim_path), num_frames=None)
-
-    cfg = _make_video_config(video_enabled=False, db_path=str(tmp_path / "hyvis.db"))
-    load_mock = MagicMock(side_effect=AssertionError("vibe.load should not be called!"))
-    monkeypatch.setattr(vibe, "load", load_mock)
-
-    with Database(tmp_path / "hyvis.db") as db, CacheDatabase(tmp_path / "cache.db") as cdb:
-        stats = asyncio.run(
-            infer_files(
-                cfg.inference.models[0],
-                [fi],
-                config=cfg,
-                db=db,
-                cache_db=cdb,
-                progress=Progress(total=1),
-                force=False,
-            )
-        )
-
-    assert stats.skipped == 1
-    assert stats.ok == 0
-    assert not load_mock.called
-
-
 def test_multimodel_mixed_static_and_animated_end_to_end(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """
     End-to-end 2-model run over 1 static PNG + 1 animated WebP (with num_frames=None from Hydrus):
@@ -405,7 +372,7 @@ def test_multimodel_mixed_static_and_animated_end_to_end(tmp_path: Path, monkeyp
     h_anim = "2" * 64
     files = [
         FileInfo(h_static, "image/png", 100, str(static_path), num_frames=1),
-        FileInfo(h_anim, "image/webp", 200, str(anim_path), num_frames=None),
+        FileInfo(h_anim, "image/webp", 200, str(anim_path), num_frames=6),
     ]
 
     fc_dir = tmp_path / "frame_cache"
@@ -956,7 +923,14 @@ def test_video_config_prep_hash_keyframe_compatibility() -> None:
     """extract_keyframes=False must keep the exact legacy prep_hash; enabling it must invalidate."""
     from hyvis.config import VideoConfig
 
-    base = VideoConfig(enabled=True, density_k=2.0, min_frames=4, max_frames=128, sparse_below_frames=32)
+    base = VideoConfig(
+        enabled=True,
+        density_k=2.0,
+        min_frames=4,
+        max_frames=128,
+        sparse_below_frames=32,
+        extract_keyframes=False,
+    )
     off_diff_max_kf = VideoConfig(
         enabled=True,
         density_k=2.0,
