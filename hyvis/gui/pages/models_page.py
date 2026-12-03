@@ -494,10 +494,12 @@ class ModelsPage(BaseConfigPage):
         self._update_model_details(model_id)
 
     @staticmethod
-    def _describe_model_source(raw: str) -> str:
-        import vibe
+    def _is_local_source(raw: str | None) -> bool:
+        return bool(raw) and (raw.startswith("local:") or os.path.isabs(raw))
 
-        if vibe.is_local_source(raw):
+    @staticmethod
+    def _describe_model_source(raw: str) -> str:
+        if ModelsPage._is_local_source(raw):
             local_part = raw.removeprefix("local:").strip()
             if not local_part:
                 return "Resolves locally to: (empty local path)"
@@ -651,7 +653,7 @@ class ModelsPage(BaseConfigPage):
         is_fully_cached = cached_req == total_req
 
         # 1. Update 1-Line Status Label and Local Source Notice
-        is_local_source = vibe.is_local_source(source)
+        is_local_source = self._is_local_source(source)
         missing_count = total_req - cached_req
         file_word = "file" if missing_count == 1 else "files"
         total_file_word = "file" if total_req == 1 else "files"
@@ -806,7 +808,7 @@ class ModelsPage(BaseConfigPage):
             from vibe.registry import model_registry
 
             # If user entered an online custom repo, query that repo instead of the model default.
-            if src and not vibe.is_local_source(src):
+            if src and not self._is_local_source(src):
                 return src.removeprefix("hf:")
 
             model_registry.ensure_discovered()

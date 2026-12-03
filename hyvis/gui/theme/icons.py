@@ -62,10 +62,11 @@ def make_icon(
     c_norm = color or t.text_primary
     c_act = color_active or c_norm
     c_dis = color_disabled or t.text_disabled
-    return qta.icon(
+    icon = qta.icon(
         str(name),
         color=c_norm,
         color_active=c_act,
         color_disabled=c_dis,
         scale_factor=scale_factor,
     )
+    return icon if isinstance(icon, QIcon) else QIcon(":/qt-project.org/qmessagebox/images/qtlogo-64.png")
