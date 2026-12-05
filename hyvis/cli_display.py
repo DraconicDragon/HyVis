@@ -57,12 +57,14 @@ async def connect_hydrus(
         original_exc: Exception = exc.original
         logger.debug("Hydrus connection verification failed", exc_info=original_exc)
         print(" " * 40, end="\r")
-        print(_c(f"ERROR: {exc}", RED), file=sys.stderr)
+
         if not wait_for_hydrus:
+            print(_c(f"ERROR: {exc}", RED), file=sys.stderr)
             sys.exit(1)
 
+        print(_c(f"WARNING: {exc}", YELLOW), file=sys.stderr)
         print()
-        logger.warning("Hydrus unreachable at startup (%s). Waiting for connection...", exc)
+        logger.info("Hydrus unreachable at startup (%s). Waiting for connection...", original_exc)
         try:
             await wait_for_hydrus_reconnect(
                 hydrus,
@@ -71,8 +73,6 @@ async def connect_hydrus(
             )
         except HydrusError as api_exc:
             _exit_on_api_error(api_exc)
-    except HydrusError as exc:
-        _exit_on_api_error(exc)
 
     hydrus_version = api_version = boot_time = "unknown"
 
