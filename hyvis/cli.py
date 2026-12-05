@@ -1,6 +1,7 @@
 import argparse
 import importlib.metadata
 import subprocess
+from collections.abc import Sequence
 from pathlib import Path
 
 
@@ -22,6 +23,38 @@ def get_version() -> str:
         pass
 
     return version
+
+
+def redact_cli_args(argv: Sequence[str], *, mask: str = "***") -> list[str]:
+    """Return a copy of argv with sensitive option values (e.g. --api-key) masked."""
+    redacted: list[str] = []
+    mask_next = False
+    stop_flags = False
+
+    for arg in argv:
+        if mask_next:
+            redacted.append(mask)
+            mask_next = False
+            continue
+
+        if arg == "--":
+            stop_flags = True
+            redacted.append(arg)
+            continue
+
+        if not stop_flags:
+            if arg in ("--api-key", "--api-ke", "--api-k"):
+                redacted.append(arg)
+                mask_next = True
+                continue
+            if arg.startswith(("--api-key=", "--api-ke=", "--api-k=")):
+                flag, _ = arg.split("=", 1)
+                redacted.append(f"{flag}={mask}")
+                continue
+
+        redacted.append(arg)
+
+    return redacted
 
 
 class _VersionAction(argparse.Action):

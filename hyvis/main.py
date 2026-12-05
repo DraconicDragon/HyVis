@@ -17,7 +17,7 @@ from typing import Any, Literal
 import tomli_w
 
 from hyvis.bg_imports import start_imports, wait_for_imports
-from hyvis.cli import get_version, parse_args
+from hyvis.cli import get_version, parse_args, redact_cli_args
 from hyvis.cli_display import connect_hydrus, print_confirmation, print_run_summary
 from hyvis.config import AppConfig
 from hyvis.db import (
@@ -295,7 +295,7 @@ async def _main_impl() -> int:
 
     # Print invocation CLI arguments immediately
     if len(sys.argv) > 1:
-        cmd_args = " ".join(shlex.quote(arg) for arg in sys.argv[1:])
+        cmd_args = shlex.join(redact_cli_args(sys.argv[1:]))
         print(_c(f"Executing HyVis with arguments: {cmd_args}\n", DIM))
 
     is_resume = bool(args.resume)

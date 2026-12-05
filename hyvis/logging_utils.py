@@ -10,7 +10,7 @@ import sys
 from datetime import datetime
 from pathlib import Path
 
-from hyvis.cli import get_version
+from hyvis.cli import get_version, redact_cli_args
 
 logger = logging.getLogger("hyvis")
 
@@ -125,7 +125,7 @@ def setup_logging(
         active_log_file = target_dir / f"hyvis_{timestamp}.log"
 
         version_str = get_version()
-        cmd_invocation = shlex.join(sys.argv)
+        cmd_invocation = shlex.join(redact_cli_args(sys.argv))
 
         # Write run metadata header
         with active_log_file.open("w", encoding="utf-8") as fh:
