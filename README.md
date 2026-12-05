@@ -2,6 +2,10 @@
 
 HyVis is a vibecoded local autotagger for your [Hydrus client](https://hydrusnetwork.github.io/hydrus/) with a CLI and desktop GUI. It tags your media using AI tagging models and gives you plenty of options to filter the output.
 
+How it works: First, it queries Hydrus (using tag, open pages, ...) to gather the images / videos you want to process.  
+Next, it reads those files, runs them through one or more tagging models to predict tags, and filters / formats the output tags according to your configured rules (thresholds etc.).  
+Finally, it writes the resulting tags back to the Hydrus tag service(s) you choose.
+
 HyVis reads files directly from your disk using paths retrieved from Hydrus, so it must run on the same machine (or have direct storage access) as your Hydrus client (files stored on a NAS or network share haven't been tested).
 
 ## Table of Contents
@@ -148,9 +152,11 @@ Feedback on alternative hardware configurations is welcome.
 `cu128` dropped support for sm_50, sm_60 and sm_70.
 Otherwise your GPU should support cu128 and you may even increase value to `cu132` or higher - given that your drivers are up to date (I don't know about any practical differences of different CUDA versions)
 
+*Tip for advanced users: If you are using `uv` to follow these steps you can add `--torch-backend=auto` and it should automatically install the correct torch version.
+
 #### Option B: ONNX Backend
 
-*Note: Some models, such as [JTP-3](SUPPORTED_MODELS.md#jtp-3) / [Hydra 3.5](SUPPORTED_MODELS.md#hydra-35) or [animetimm's dbv4 ConvNeXt v2 Huge](SUPPORTED_MODELS.md#at-convnextv2-huge-dbv4-full), are not available in ONNX format.*
+*Note: Some models, such as [JTP-3](SUPPORTED_MODELS.md#jtp-3) / [Hydra 3.5](SUPPORTED_MODELS.md#hydra-35), are not available in ONNX format.*
 
 - **CPU Only:**
 
@@ -164,7 +170,7 @@ Otherwise your GPU should support cu128 and you may even increase value to `cu13
   pip install "onnxruntime-gpu>=1.17.3"
   ```
 
-> On Linux you may need to install CUDA and cuDNN manually through your package manager or whatever the correct method is for your distro.
+> On Linux (the same may be true for Windows, I don't have firsthand knowledge on this) you may need to install CUDA and cuDNN manually through your package manager or whatever the correct method is for your specific system/distro.
 
 ---
 
