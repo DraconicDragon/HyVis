@@ -69,7 +69,7 @@ HyVis reads files directly from your disk using paths retrieved from Hydrus, so 
 
 - git | [Installation Guide](https://git-scm.com/book/en/v2/Getting-Started-Installing-Git)
 - Python 3.12 to 3.14 is recommended
-  - Dependencies may not be up to date for 3.15+ yet, like `pillow-jxl-plugin`
+  - Dependencies may not be up to date for 3.15+ yet, like `pillow-jxl-plugin`. If you don't care about JPEG XL support, this is whatever probably
   - Python 3.11 is currently supported but may be dropped soon (due to PyAV v19+ requiring Py 3.12+)
 - Local [Hydrus client](https://hydrusnetwork.github.io/hydrus/introduction.html) to connect to with [Client API enabled](https://hydrusnetwork.github.io/hydrus/client_api.html).
 
