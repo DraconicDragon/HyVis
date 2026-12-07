@@ -2,7 +2,7 @@
 
 HyVis is a vibecoded local autotagger for your [Hydrus client](https://hydrusnetwork.github.io/hydrus/) with a CLI and desktop GUI. It tags your media using AI tagging models and gives you plenty of options to filter the output.
 
-How it works: First, it queries Hydrus (using tag, open pages, ...) to gather the images / videos you want to process.  
+How it works: First, it queries Hydrus (using tags, open pages, ...) to gather the images / videos you want to process.  
 Next, it reads those files, runs them through one or more tagging models to predict tags, and filters / formats the output tags according to your configured rules (thresholds etc.).  
 Finally, it writes the resulting tags back to the Hydrus tag service(s) you choose.
 
