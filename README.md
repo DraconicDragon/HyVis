@@ -259,10 +259,13 @@ For a comprehensive list of all configuration options, see the [Configuration Gu
 
 ## FAQ
 
-Nobody actually asked these but these are what I think someone might ask
+Nobody actually asked these but these are what I think someone might ask.
 
 Q: Hydrus executable manager compatibility?  
 A: Uhhhhhhh, needs HyVis to have a daemon or such, which it doesn't right now. I will see when exe manager is finished (I don't think using HyVis through exe manager would be even remotely efficient but that's a separate matter)
+
+Q: Can I delete any of the `.db` files because they got large (or whatever)?  
+A: Do NOT delete `hyvis.db` unless you are absolutely sure of what you are doing. However, you may delete `cache.db` - it just contains tag probability data so HyVis doesn't run inference again on a file it already worked on before. For example if you lowered the threshold from what you had previously and there are re-occurring files from the queries
 
 Q: Can I try models before starting a run/outside of HyVis as like a model preview thing?  
 A: No. I have an idea for a separate model "tryout" window that can be launched from the GUI's models page. There may be no CLI version, at least not at first
