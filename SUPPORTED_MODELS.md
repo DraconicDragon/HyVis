@@ -8,6 +8,10 @@ The currently supported models are trained with exclusive focus on illustrations
 Performance will naturally degrade when processing photographic or real-world content, though results may still be usable.
 Please open an issue if you know of any models and want HyVis to support them.
 
+> [!IMPORTANT]
+> If you plan on using any model from the AnimeTimm family, please read this section beforehand: [Hugging Face Gated Repositories](#hugging-face-gated-repositories-animetimm-models)
+
+
 ## Table of Contents
 
 - [Recommended Models](#recommended-models)
@@ -46,7 +50,7 @@ Please open an issue if you know of any models and want HyVis to support them.
 
 ### Hugging Face Gated Repositories (AnimeTimm Models)
 
-AnimeTimm (`at-`) models are hosted in gated repositories. For automatic downloading via hyvis (leaving the source empty), you must link a Hugging Face account, accept the repository access prompt, and set your User Access Token to the `HF_TOKEN` environment variable.
+AnimeTimm (`at-`) models are hosted in gated repositories. For automatic downloading via hyvis (leaving the source empty), you must link a Hugging Face account, accept the repository access prompt, and set your User Access Token to the `HF_TOKEN` environment variable. There is currently no config option to set your HF token (but maybe soon™️), and the UI doesn't expose an option either, so environment variable is currently the only way besides logging into your HuggingFace account with the hf-cli 
 
 > [!NOTE]
 > Requesting access explicitly shares your email address with the repository owner. If you prefer to avoid this, maybe you can find a kind soul who will reupload the model.
