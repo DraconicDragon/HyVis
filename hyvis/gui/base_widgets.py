@@ -4,6 +4,8 @@ base_widgets.py — Primitive, reusable Qt widget extensions for HyVis.
 
 from __future__ import annotations
 
+import html
+import re
 from collections.abc import Callable
 
 from PySide6.QtCore import QEasingCurve, QEvent, QObject, QPropertyAnimation, Qt, QTimer, Signal
@@ -69,21 +71,93 @@ class Divider(QFrame):
 
 # region SemanticLabel
 
+_INLINE_CODE_SPLIT_RE = re.compile(r"(`[^`\n]+`)")
+_MD_LINK_RE = re.compile(r"\[([^\]]+)\]\((https?://[^\s)]+)\)")
+_MD_BOLD_RE = re.compile(r"\*\*([^*]+)\*\*")
+_MD_ITALIC_RE = re.compile(r"(?<!\*)\*([^*]+)\*(?!\*)")
 
-class SemanticLabel(AutoRepolishMixin, QLabel):
-    """A label with a semantic text role and word wrapping enabled by default."""
+
+def _inline_markdown_to_html(
+    text: str,
+    *,
+    code_bg: str,
+    code_fg: str,
+    link_fg: str,
+) -> str:
+    """Convert lightweight inline Markdown (`code`, **bold**, *italic*, [links](url)) to Qt RichText HTML."""
+    parts: list[str] = []
+    for segment in _INLINE_CODE_SPLIT_RE.split(text):
+        if not segment:
+            continue
+        if segment.startswith("`") and segment.endswith("`") and len(segment) >= 2:
+            escaped_code = html.escape(segment[1:-1])
+            parts.append(
+                f'<code style="background-color: {code_bg}; color: {code_fg}; '
+                f'font-family: monospace;">&nbsp;{escaped_code}&nbsp;</code>'
+            )
+            continue
+
+        escaped = html.escape(segment)
+        escaped = _MD_LINK_RE.sub(
+            rf'<a href="\2" style="color: {link_fg};">\1</a>',
+            escaped,
+        )
+        escaped = _MD_BOLD_RE.sub(r"<b>\1</b>", escaped)
+        escaped = _MD_ITALIC_RE.sub(r"<i>\1</i>", escaped)
+        escaped = escaped.replace("\n", "<br>")
+        parts.append(escaped)
+
+    return "".join(parts)
+
+
+class SemanticLabel(AutoRepolishMixin, ThemeSubscriberMixin, QLabel):
+    """A label with an optional semantic text role, default word wrapping, and optional inline Markdown."""
 
     def __init__(
         self,
         text: str = "",
-        role: TextRole = TextRole.MUTED,
+        role: TextRole | None = TextRole.MUTED,
         parent: QWidget | None = None,
         *,
         word_wrap: bool = True,
+        markdown: bool = False,
     ) -> None:
-        super().__init__(text, parent)
+        super().__init__("", parent)
+        self._markdown = markdown
+        self._raw_text = text
+
         self.setWordWrap(word_wrap)
-        self.setProperty(ThemeProperty.TEXT_ROLE, role)
+        if role is not None:
+            self.setProperty(ThemeProperty.TEXT_ROLE, role)
+
+        if markdown:
+            self.setTextFormat(Qt.TextFormat.RichText)
+            self.setOpenExternalLinks(True)
+
+        if text:
+            self.setText(text)
+
+    def setText(self, text: str) -> None:
+        self._raw_text = text
+        if self._markdown:
+            self._render_markdown()
+        else:
+            super().setText(text)
+
+    def refresh_theme(self) -> None:
+        """Re-render inline code pill colors when the active theme or accent changes."""
+        if self._markdown:
+            self._render_markdown()
+
+    def _render_markdown(self) -> None:
+        t = self.tokens
+        rendered = _inline_markdown_to_html(
+            self._raw_text,
+            code_bg=t.bg_control_hover,
+            code_fg=t.text_primary,
+            link_fg=t.status_info,
+        )
+        super().setText(rendered)
 
 
 # endregion
