@@ -29,6 +29,7 @@ class SectionCard(AutoRepolishMixin, QFrame):
     _CONTENT_MARGINS = (6, 0, 6, 4)
 
     toggled = Signal(bool)
+    collapsedChanged = Signal(bool)
 
     def __init__(
         self,
@@ -39,6 +40,8 @@ class SectionCard(AutoRepolishMixin, QFrame):
         parent: QWidget | None = None,
         *,
         field_info: Any = None,
+        collapsible: bool = False,
+        collapsed: bool = False,
     ) -> None:
         super().__init__(parent)
         if field_info is not None:
@@ -48,6 +51,8 @@ class SectionCard(AutoRepolishMixin, QFrame):
 
         self._title = title
         self._is_checkable = False
+        self._is_collapsible = False
+        self._is_collapsed = False
         self._theme = theme
 
         if field_name:
@@ -67,6 +72,13 @@ class SectionCard(AutoRepolishMixin, QFrame):
         header_layout.setContentsMargins(0, 0, 0, 0)
         header_layout.setSpacing(8)
         self._header_layout = header_layout
+
+        self._collapse_indicator = _TitleLabel("▼", self._header_widget)
+        self._collapse_indicator.setProperty(ThemeProperty.TEXT_ROLE, TextRole.SECONDARY)
+        self._collapse_indicator.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._collapse_indicator.setVisible(False)
+        self._collapse_indicator.clicked.connect(self._on_collapse_clicked)
+        header_layout.addWidget(self._collapse_indicator)
 
         self._checkbox = QCheckBox(self._header_widget)
         self._checkbox.setVisible(False)
@@ -88,7 +100,6 @@ class SectionCard(AutoRepolishMixin, QFrame):
         header_layout.addWidget(self._badge_label)
 
         card_layout.addWidget(self._header_widget)
-        self._update_header_visibility()
 
         # Content container
         self._content_widget = QWidget(self)
@@ -96,6 +107,12 @@ class SectionCard(AutoRepolishMixin, QFrame):
         self._content_layout.setContentsMargins(*self._CONTENT_MARGINS)
         self._content_layout.setSpacing(6)
         card_layout.addWidget(self._content_widget)
+
+        if collapsible:
+            self.setCollapsible(True)
+            self.setCollapsed(collapsed)
+        else:
+            self._update_header_visibility()
 
     @property
     def content_layout(self) -> QVBoxLayout:
@@ -113,9 +130,13 @@ class SectionCard(AutoRepolishMixin, QFrame):
             self.setProperty(ThemeProperty.STATE, WidgetState.DEFAULT)
 
     def _update_header_visibility(self) -> None:
-        # Hide header container if no title is present and card isn't checkable
-        has_content = bool(self._title or self._is_checkable or self._badge_label.isVisible())
+        # Hide header container if no title is present and card isn't checkable/collapsible
+        has_content = bool(self._title or self._is_checkable or self._is_collapsible or self._badge_label.isVisible())
         self._header_widget.setVisible(has_content)
+
+    def _sync_title_cursor(self) -> None:
+        interactive = self._is_checkable or self._is_collapsible
+        self._title_label.setCursor(Qt.CursorShape.PointingHandCursor if interactive else Qt.CursorShape.ArrowCursor)
 
     def addHeaderWidget(self, widget: QWidget) -> None:
         """Add an action widget to the right side of the header row."""
@@ -124,16 +145,18 @@ class SectionCard(AutoRepolishMixin, QFrame):
 
     def setContentLayout(self, layout: QFormLayout | QVBoxLayout | QHBoxLayout) -> None:
         """Replace internal content layout with a specialized layout."""
-        if self._title or self._is_checkable:
+        if self._title or self._is_checkable or self._is_collapsible:
             layout.setContentsMargins(*self._CONTENT_MARGINS)
         QWidget().setLayout(self._content_layout)
         self._content_layout = layout
         self._content_widget.setLayout(layout)
 
     def setCheckable(self, checkable: bool) -> None:
+        if checkable and self._is_collapsible:
+            raise ValueError("SectionCard cannot be both checkable and collapsible.")
         self._is_checkable = checkable
         self._checkbox.setVisible(checkable)
-        self._title_label.setCursor(Qt.CursorShape.PointingHandCursor if checkable else Qt.CursorShape.ArrowCursor)
+        self._sync_title_cursor()
         self._update_header_visibility()
         if not checkable:
             self._content_widget.setEnabled(True)
@@ -146,6 +169,39 @@ class SectionCard(AutoRepolishMixin, QFrame):
 
     def isChecked(self) -> bool:
         return self._checkbox.isChecked() if self._is_checkable else True
+
+    def setCollapsible(self, collapsible: bool) -> None:
+        if collapsible and self._is_checkable:
+            raise ValueError("SectionCard cannot be both collapsible and checkable.")
+        self._is_collapsible = collapsible
+        self._collapse_indicator.setVisible(collapsible)
+        self._sync_title_cursor()
+        self._update_header_visibility()
+        if not collapsible:
+            self._is_collapsed = False
+            self._content_widget.setVisible(True)
+        else:
+            self._content_widget.setVisible(not self._is_collapsed)
+
+    def isCollapsible(self) -> bool:
+        return self._is_collapsible
+
+    def setCollapsed(self, collapsed: bool) -> None:
+        new_state = bool(collapsed) if self._is_collapsible else False
+        changed = new_state != self._is_collapsed
+        self._is_collapsed = new_state
+        self._collapse_indicator.setText("▶" if self._is_collapsed else "▼")
+        self._content_widget.setVisible(not (self._is_collapsible and self._is_collapsed))
+        self.updateGeometry()
+        if changed:
+            self.collapsedChanged.emit(self._is_collapsed)
+
+    def isCollapsed(self) -> bool:
+        return self._is_collapsed
+
+    def toggleCollapsed(self) -> None:
+        if self._is_collapsible:
+            self.setCollapsed(not self._is_collapsed)
 
     def setTitle(self, title: str) -> None:
         self._title = title
@@ -170,6 +226,11 @@ class SectionCard(AutoRepolishMixin, QFrame):
         self._content_widget.setEnabled(checked)
         self.toggled.emit(checked)
 
+    def _on_collapse_clicked(self) -> None:
+        self.toggleCollapsed()
+
     def _on_title_clicked(self) -> None:
         if self._is_checkable:
             self._checkbox.toggle()
+        elif self._is_collapsible:
+            self.toggleCollapsed()
