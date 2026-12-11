@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import copy
 import os
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
@@ -32,7 +33,7 @@ from PySide6.QtWidgets import (
 )
 
 from hyvis.config import AppConfig, InferenceConfig, ModelConfig
-from hyvis.gui.base_widgets import AutoResizingTableWidget, SmoothScrollArea
+from hyvis.gui.base_widgets import AutoResizingTableWidget, SemanticLabel, SmoothScrollArea
 from hyvis.gui.pages.base import BaseConfigPage
 from hyvis.gui.schema_binding import add_form_row, set_combo_value, setup_field_tooltip
 from hyvis.gui.theme import CardTheme, TextRole, ThemeProperty
@@ -53,6 +54,21 @@ def _format_bytes(num_bytes: float) -> str:
         return f"{num_bytes / (1024**2):.1f} MB"
     else:
         return f"{num_bytes / (1024**3):.2f} GB"
+
+
+def _format_param_count(count: int) -> str:
+    """Format parameter counts cleanly (e.g. 501_000_000 -> '501M', 1_250_000_000 -> '1.25B')."""
+    if count >= 1_000_000_000:
+        val = f"{count / 1_000_000_000:.2f}".rstrip("0").rstrip(".")
+        return f"{val}B"
+    if count >= 10_000_000:
+        return f"{round(count / 1_000_000)}M"
+    if count >= 1_000_000:
+        val = f"{count / 1_000_000:.1f}".rstrip("0").rstrip(".")
+        return f"{val}M"
+    if count >= 1_000:
+        return f"{round(count / 1_000)}K"
+    return str(count)
 
 
 class _HfSizeWorkerSignals(QObject):
@@ -206,11 +222,15 @@ class ModelsPage(BaseConfigPage):
         self.info_desc_lbl = self._make_wrapping_label()
         self.info_layout.addRow(self._make_detail_label("Description:"), self.info_desc_lbl)
 
-        self.info_variant_lbl = self._make_wrapping_label()
-        self.info_layout.addRow(self._make_detail_label("Variant:"), self.info_variant_lbl)
+        self.info_specs_lbl = self._make_wrapping_label()
+        self.info_layout.addRow(self._make_detail_label("Specs:"), self.info_specs_lbl)
+        self.info_layout.setRowVisible(self.info_specs_lbl, False)
 
         self.info_cats_lbl = self._make_wrapping_label()
         self.info_layout.addRow(self._make_detail_label("Categories:"), self.info_cats_lbl)
+
+        self.info_variant_lbl = self._make_wrapping_label()
+        self.info_layout.addRow(self._make_detail_label("Variant:"), self.info_variant_lbl)
 
         self.info_repo_lbl = QLabel()
         self.info_repo_lbl.setOpenExternalLinks(True)
@@ -221,6 +241,27 @@ class ModelsPage(BaseConfigPage):
         self.info_avail_lbl.setText(f"<span style='color: {self.tokens.text_muted};'>Checking local files...</span>")
         self.info_layout.addRow(self._make_detail_label("Availability:"), self.info_avail_lbl)
         self.info_card.content_layout.addLayout(self.info_layout)
+
+        # Model Notes Container (INFO & CAVEAT cards, hidden when empty)
+        self._notes_model_id: str = ""
+
+        self._notes_container = QWidget(self.info_card)
+        self._notes_layout = QVBoxLayout(self._notes_container)
+        self._notes_layout.setContentsMargins(0, 4, 0, 2)
+        self._notes_layout.setSpacing(6)
+        self._notes_container.setVisible(False)
+        self.info_card.content_layout.addWidget(self._notes_container)
+
+        # Collapsible Technical Notes Card (collapsed by default, hidden when empty)
+        self._tech_notes_card = SectionCard(
+            title="Technical Notes",
+            parent=self.info_card,
+            collapsible=True,
+            collapsed=True,
+        )
+        self._tech_notes_card.setVisible(False)
+        self._tech_notes_card.collapsedChanged.connect(self._on_tech_notes_collapsed_changed)
+        self.info_card.content_layout.addWidget(self._tech_notes_card)
 
         # Artifact Files Container
         self.files_container = QWidget()
@@ -520,8 +561,85 @@ class ModelsPage(BaseConfigPage):
         lbl.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
         return lbl
 
+    @staticmethod
+    def _clear_layout_widgets(layout: QVBoxLayout) -> None:
+        while (item := layout.takeAt(0)) is not None:
+            w = item.widget()
+            if w is not None:
+                w.deleteLater()
+
+    def _make_note_card(self, note: Any, parent: QWidget) -> SectionCard:
+        level_val = getattr(note.level, "value", str(note.level)).lower()
+        if level_val == "caveat":
+            theme = CardTheme.WARNING
+            title_prefix = "⚠ "
+        elif level_val == "info":
+            theme = CardTheme.INFO
+            title_prefix = ""
+        else:
+            theme = CardTheme.DEFAULT
+            title_prefix = ""
+
+        card = SectionCard(title=f"{title_prefix}{note.title}", theme=theme, parent=parent)
+        lbl = SemanticLabel(note.message, role=None, parent=card, markdown=True)
+        lbl.setTextInteractionFlags(
+            Qt.TextInteractionFlag.TextSelectableByMouse | Qt.TextInteractionFlag.LinksAccessibleByMouse
+        )
+        lbl.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
+        lbl.setStyleSheet("border: none; background: transparent;")
+        card.content_layout.addWidget(lbl)
+        return card
+
+    def _on_tech_notes_collapsed_changed(self, collapsed: bool) -> None:
+        del collapsed
+        self.info_card.updateGeometry()
+        self.artifacts_card.updateGeometry()
+
+    def _update_model_notes(self, model_id: str, desc: Any | None) -> None:
+        if model_id != self._notes_model_id:
+            self._notes_model_id = model_id
+            self._tech_notes_card.setCollapsed(True)
+
+        self._clear_layout_widgets(self._notes_layout)
+        self._clear_layout_widgets(self._tech_notes_card.content_layout)
+
+        notes = tuple(getattr(desc, "notes", ()) or ()) if desc is not None else ()
+        visible_notes = []
+        tech_notes = []
+        for note in notes:
+            level_val = getattr(note.level, "value", str(note.level)).lower()
+            if level_val == "technical":
+                tech_notes.append(note)
+            else:
+                visible_notes.append(note)
+
+        for note in visible_notes:
+            self._notes_layout.addWidget(self._make_note_card(note, self._notes_container))
+        self._notes_container.setVisible(bool(visible_notes))
+
+        for note in tech_notes:
+            lbl = SemanticLabel(
+                f"**{note.title}:** {note.message}",
+                role=None,
+                parent=self._tech_notes_card,
+                markdown=True,
+            )
+            lbl.setTextInteractionFlags(
+                Qt.TextInteractionFlag.TextSelectableByMouse | Qt.TextInteractionFlag.LinksAccessibleByMouse
+            )
+            lbl.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
+            lbl.setStyleSheet("border: none; background: transparent;")
+            self._tech_notes_card.content_layout.addWidget(lbl)
+
+        if tech_notes:
+            self._tech_notes_card.setTitle(f"Technical Notes ({len(tech_notes)})")
+            self._tech_notes_card.setVisible(True)
+        else:
+            self._tech_notes_card.setVisible(False)
+
     def _update_model_details(self, model_id: str) -> None:
         """Render model details including selected variant description and clickable HF repo link."""
+        desc = None
         try:
             from enum import Enum
 
@@ -536,6 +654,41 @@ class ModelsPage(BaseConfigPage):
                 f"{desc.identity.display_name} <span style='color: {self.tokens.text_secondary};'>({desc.family_name})</span>"
             )
             self.info_desc_lbl.setText(desc.identity.description or "No description available.")
+
+            specs = getattr(desc, "specs", None)
+            muted = self.tokens.text_muted
+            p_count = getattr(specs, "param_count", None) if specs is not None else None
+            c_date = getattr(specs, "cutoff_date", None) if specs is not None else None
+            r_date = getattr(specs, "release_date", None) if specs is not None else None
+
+            t_total = getattr(specs, "total_tags", None) if specs is not None else None
+            t_by_cat = getattr(specs, "tag_counts_by_category", None) if specs is not None else None
+            if t_total is None and specs is not None:
+                raw_tc = getattr(specs, "tag_count", None)
+                if isinstance(raw_tc, int) and not isinstance(raw_tc, bool):
+                    t_total = raw_tc
+                elif isinstance(raw_tc, Mapping):
+                    t_by_cat = raw_tc
+                    t_total = sum(raw_tc.values())
+
+            spec_parts = [
+                f"{_format_param_count(p_count)} params"
+                if p_count is not None
+                else f"Params: <span style='color: {muted};'>—</span>",
+                f"{t_total:,} tags" if t_total is not None else f"Tags: <span style='color: {muted};'>—</span>",
+                f"Cutoff: {c_date}" if c_date else f"Cutoff: <span style='color: {muted};'>Unknown</span>",
+                f"Released: {r_date}" if r_date else f"Released: <span style='color: {muted};'>Unknown</span>",
+            ]
+            self.info_specs_lbl.setText("  ·  ".join(spec_parts))
+            if t_by_cat:
+                cat_lines = "\n".join(f"• {cat}: {cnt:,}" for cat, cnt in t_by_cat.items())
+                self.info_specs_lbl.setToolTip(f"Tags by category:\n{cat_lines}")
+            else:
+                self.info_specs_lbl.setToolTip("")
+            self.info_layout.setRowVisible(self.info_specs_lbl, True)
+
+            cats = [c.value if isinstance(c, Enum) else str(c) for c in desc.output.categories]
+            self.info_cats_lbl.setText(", ".join(cats) if cats else "(None)")
 
             # Resolve active variant for this model
             selected_var_data = self.variant_combo.currentData()
@@ -575,9 +728,6 @@ class ModelsPage(BaseConfigPage):
                 else:
                     self.info_variant_lbl.setText("(Default)")
 
-            cats = [c.value if isinstance(c, Enum) else str(c) for c in desc.output.categories]
-            self.info_cats_lbl.setText(", ".join(cats) if cats else "(None)")
-
             # Resolve effective repository without extra text or fluff
             repo = self._get_effective_repo_id(model_id, selected_var_data)
             if repo:
@@ -589,17 +739,26 @@ class ModelsPage(BaseConfigPage):
 
             self.info_card.setVisible(True)
         except Exception:
+            desc = None
             self.info_name_lbl.setText(f"{model_id}")
             self.info_desc_lbl.setText("Custom or uncataloged model ID.")
+            self.info_specs_lbl.setText("")
+            self.info_specs_lbl.setToolTip("")
+            self.info_layout.setRowVisible(self.info_specs_lbl, False)
             self.info_variant_lbl.setText("(None)")
             self.info_cats_lbl.setText("(Unknown)")
             self.info_repo_lbl.setText(f"<span style='color: {self.tokens.text_muted};'>(Custom)</span>")
             self.info_card.setVisible(True)
 
+        self._update_model_notes(model_id, desc)
+
         # Force layout reflow so multi-line wrapped text is never clipped
         self.info_desc_lbl.updateGeometry()
         self.info_variant_lbl.updateGeometry()
         self.info_cats_lbl.updateGeometry()
+        self._notes_container.updateGeometry()
+        self._tech_notes_card.updateGeometry()
+        self.info_specs_lbl.updateGeometry()
         self.info_card.updateGeometry()
         self.artifacts_card.updateGeometry()
 
@@ -794,9 +953,7 @@ class ModelsPage(BaseConfigPage):
                         "Files will be downloaded automatically."
                     )
                 else:
-                    self.download_summary_lbl.setText(
-                        "Download size unknown. Files will be downloaded automatically."
-                    )
+                    self.download_summary_lbl.setText("Download size unknown. Files will be downloaded automatically.")
 
     def _get_effective_repo_id(self, model_id: str, variant_id: str | None = None) -> str:
         """Resolve effective Hugging Face repo ID for size checking and metadata display."""
