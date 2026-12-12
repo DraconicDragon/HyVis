@@ -86,9 +86,9 @@ git clone https://github.com/DraconicDragon/HyVis.git
 cd HyVis
 ```
 
-### Option: Interactive Installer
+#### 2.5 Optional: Interactive Installer
 
-After cloning the repository, you can run the interactive installer to create `.venv`, install HyVis (incl. GUI), and choose your preferred backend (PyTorch/ONNX):
+After `git clone`-ing this repository, you can run the interactive installer to create a `.venv`, install HyVis (incl. GUI), and choose your preferred backend (PyTorch/ONNX):
 
 *(Prefer manual setup? Continue with steps 3-5 below.)*
 

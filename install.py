@@ -720,6 +720,69 @@ def _read_hyvis_version() -> str:
     return "unknown"
 
 
+def _run_preflight_checks() -> tuple[bool, bool, bool]:
+    """
+    Verify repository integrity and required tooling before showing interactive menus.
+    Returns (ok, has_pip, has_uv).
+    """
+    if sys.version_info < (3, 11):  # noqa: UP036
+        _err(
+            f"Python 3.11+ is required (found {sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}). "
+            "Python 3.12 - 3.14 is recommended."
+        )
+        return False, False, False
+
+    pyproject_path = ROOT_DIR / "pyproject.toml"
+    if not pyproject_path.is_file():
+        _err(f"Missing 'pyproject.toml' in {ROOT_DIR}. Did you download HyVis correctly (e.g.: using git clone)?")
+        return False, False, False
+
+    required_files = (
+        ROOT_DIR / "hyvis" / "__init__.py",
+        ROOT_DIR / "hyvis" / "main.py",
+        ROOT_DIR / "hyvis" / "gui" / "app.py",
+    )
+    missing = [str(p.relative_to(ROOT_DIR)) for p in required_files if not p.is_file()]
+    if missing:
+        nested = ROOT_DIR / "HyVis-main" / "hyvis" / "__init__.py"
+        if nested.is_file():
+            _err(
+                f"HyVis package files appear to be nested inside '{ROOT_DIR / 'HyVis-main'}'. "
+                "Move the contents up or run the installer from inside 'HyVis-main'."
+            )
+        else:
+            _err(
+                f"Incomplete HyVis directory in {ROOT_DIR} (missing: {', '.join(missing)}). "
+                "Make sure you downloaded/cloned the complete repository, not just the installer scripts."
+            )
+        return False, False, False
+
+    needs_git = False
+    try:
+        pyproject_data = tomllib.loads(pyproject_path.read_text(encoding="utf-8"))
+        deps = pyproject_data.get("project", {}).get("dependencies", [])
+        needs_git = any("git+" in str(dep) for dep in deps)
+    except Exception as exc:
+        _warn(f"Could not parse pyproject.toml during preflight ({exc}); assuming git may be required.")
+        needs_git = True
+
+    if needs_git and shutil.which("git") is None:
+        _err("'git' is required to install HyVis dependencies, but was not found on PATH.")
+        if sys.platform == "win32":
+            print("  Install Git for Windows: https://git-scm.com/downloads/win")
+        else:
+            print("  Install git first (e.g., 'sudo apt install git', 'sudo pacman -S git', or 'sudo dnf install git').")
+        return False, False, False
+
+    has_pip = importlib.util.find_spec("pip") is not None
+    has_uv = shutil.which("uv") is not None
+    if not has_pip and not has_uv:
+        _err("Neither 'pip' (in .venv) nor 'uv' (on PATH) is available.")
+        return False, False, False
+
+    return True, has_pip, has_uv
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Interactive installer for HyVis.")
     parser.add_argument("--editable", "-e", action="store_true", help="Install HyVis in editable mode (-e .)")
@@ -737,6 +800,10 @@ def main(argv: list[str] | None = None) -> int:
     print(f"  OS/Arch : {sys.platform} / {platform.machine()}")
     print(f"  Project : {ROOT_DIR}")
 
+    ok, has_pip, has_uv = _run_preflight_checks()
+    if not ok:
+        return 1
+
     if py_ver < (3, 12):
         print()
         _warn(
@@ -751,12 +818,6 @@ def main(argv: list[str] | None = None) -> int:
         )
 
     # 1. Package manager selection (pip default; offer uv if present)
-    has_pip = importlib.util.find_spec("pip") is not None
-    has_uv = shutil.which("uv") is not None
-    if not has_pip and not has_uv:
-        _err("Neither 'pip' (in .venv) nor 'uv' (on PATH) is available.")
-        return 1
-
     if not has_pip and has_uv:
         _warn("pip is not installed in this .venv; using uv automatically.")
         pkg_mgr = "uv"
