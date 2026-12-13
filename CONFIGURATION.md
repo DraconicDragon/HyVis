@@ -26,6 +26,7 @@ HyVis application settings.
 | :-------- | :--- | :------- | :---------- |
 | `log_level` | String | No | Logging verbosity written to the session log file (console highest log level can only be `WARNING`). Options: `"DEBUG"`, `"INFO"`, `"WARNING"`, `"ERROR"`. <br> Defaults to `"INFO"`. |
 | `infer_only` | Boolean | No | Run model inference and queue tags in `hyvis.db`, but do not push any tags to Hydrus. Can be overridden using the `--infer-only` CLI flag. <br> Defaults to `false`. |
+| `ffmpeg_decode_fallback` | Boolean | No | When `true`, uses PyAV/FFmpeg as a fallback decoder if Pillow cannot identify a static image (`UnidentifiedImageError`, e.g. broken metadata CRCs or mislabeled formats). Truncated or corrupt pixel streams (`OSError`) are still skipped as errors rather than falling back. <br> Defaults to `true`. |
 | `max_log_files` | Integer | No | Maximum number of past run log files to keep on disk (`1` to `1000`). Older logs are automatically deleted when exceeded. <br> Defaults to `20`. |
 | `log_dir` | String | No | Directory path where session run logs are stored. Relative paths resolve against the working directory. <br> Defaults to `"logs"`. |
 
@@ -36,6 +37,7 @@ HyVis application settings.
 [hyvis]
 log_level = "INFO"
 infer_only = false
+ffmpeg_decode_fallback = true
 max_log_files = 20
 log_dir = "logs"
 ```
