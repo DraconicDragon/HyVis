@@ -878,7 +878,7 @@ async def _main_impl() -> int:
         actionable_count,
     )
     logger.info(
-        "Effective settings | db=%s | cache_db=%s (cache_raw=%s, min_score=%.4f) | "
+        "Effective settings | db=%s | cache_db=%s (cache_raw=%s, min_score=%.4f) | decode_fallback=%s | "
         "global_filter=(tlt=%s, offset=%.2f, default_thresh=%.2f, categories=%s) | "
         "video=(enabled=%s, k=%.2f, min=%d, max=%d, sparse<%d, keyframes=%s/%d, "
         "dedup=%s(t=%.3f), thresh_adj=%s(%+.2f), fc_mode=%s, fc_fmt=%s)",
@@ -886,6 +886,7 @@ async def _main_impl() -> int:
         cache_path,
         cfg.database.cache_raw_predictions,
         cfg.database.min_cache_score,
+        cfg.hyvis.ffmpeg_decode_fallback,
         cfg.output_filter.prefer_tag_level_thresholds,
         cfg.output_filter.tag_level_threshold_relative_offset,
         cfg.output_filter.default_threshold,
@@ -914,6 +915,8 @@ async def _main_impl() -> int:
     total_push_ok = total_push_err = 0
     total_skipped = 0
     total_zero_tags = 0
+    total_decode_fallback = 0
+    failed_files_by_hash: dict[str, tuple[str, str]] = {}
     run_status = "done"
     interrupted_by_ctrl_c = False
 
@@ -976,6 +979,9 @@ async def _main_impl() -> int:
                 total_infer_err += infer_stats.errors
                 total_skipped += infer_stats.skipped
                 total_zero_tags += infer_stats.zero_tags
+                total_decode_fallback += infer_stats.decode_fallback
+                for f_hash, f_path, f_err in infer_stats.failed_files:
+                    failed_files_by_hash[f_hash] = (f_path, f_err)
 
                 processed_count = infer_stats.ok + infer_stats.refiltered + infer_stats.skipped
                 active_count = infer_stats.ok + infer_stats.refiltered
@@ -990,6 +996,8 @@ async def _main_impl() -> int:
                 print(f"    Enqueued  : {files_with_tags} files ({infer_stats.total_tags_enqueued} {tag_label})")
                 if infer_stats.zero_tags > 0:
                     print(f"    Zero tags : {infer_stats.zero_tags} files (all predictions below threshold)")
+                if infer_stats.decode_fallback > 0:
+                    print(f"    Fallback  : {infer_stats.decode_fallback} file(s) decoded via FFmpeg fallback")
                 if infer_stats.errors > 0:
                     print(f"    Errors    : {infer_stats.errors}")
 
@@ -1069,6 +1077,8 @@ async def _main_impl() -> int:
         total_zero_tags=total_zero_tags,
         total_files_with_tags=total_files_with_tags,
         total_refiltered=total_refiltered,
+        total_decode_fallback=total_decode_fallback,
+        failed_files=[(h, p, err) for h, (p, err) in failed_files_by_hash.items()],
     )
 
     if interrupted_by_ctrl_c:

@@ -819,6 +819,15 @@ class HyvisConfig(StrictBaseModel):
         title="Inference Only Mode",
         description="Run model inference only; do not push results to Hydrus.",
     )
+    ffmpeg_decode_fallback: bool = Field(
+        default=True,
+        title="FFmpeg Image Decode Fallback",
+        description=(
+            "When enabled, uses PyAV/FFmpeg as a fallback decoder if Pillow cannot identify a static image "
+            "(PIL.UnidentifiedImageError - e.g. broken metadata chunk CRCs or mislabeled formats).\n"
+            "Truncated or corrupt pixel streams (OSError) are still skipped as errors rather than falling back."
+        ),
+    )
     max_log_files: int = Field(
         default=20,
         ge=1,

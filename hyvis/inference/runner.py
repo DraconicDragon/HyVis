@@ -4,14 +4,17 @@ import asyncio
 import logging
 import queue
 import sys
+import threading
 import time
 from collections import deque
 from collections.abc import AsyncGenerator, AsyncIterator, Iterator, Mapping
 from contextlib import asynccontextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol, TypeVar
 
 import vibe
+from PIL import Image, UnidentifiedImageError
 from vibe import InferenceCancelled, TagResult
 from vibe.transforms import TagLevelThresholds
 
@@ -111,11 +114,13 @@ class PhaseStats:
     ok: int = 0  # Newly inferred by model
     refiltered: int = 0  # Re-filtered on CPU from cache.db
     zero_tags: int = 0  # Number of files where inference/refilter succeeded, but 0 tags passed filter
+    decode_fallback: int = 0  # Static images rescued via FFmpeg fallback
     errors: int = 0
     skipped: int = 0
     aborted_early: bool = False
     abort_reason: str = ""
     total_tags_enqueued: int = 0
+    failed_files: list[tuple[str, str, str]] = field(default_factory=list)  # (file_hash, path, error)
 
 
 # endregion
@@ -527,7 +532,40 @@ async def infer_files(
                     calibrated_thresholds=calibrated,
                 )
 
-            def _commit_inferred_result(fi: FileInfo, raw_result: TagResult) -> int:
+            fallback_paths: set[str] = set()
+            fallback_lock = threading.Lock()
+            warned_missing_av = False
+
+            def _static_ffmpeg_fallback(path: Path, orig_exc: Exception) -> Image.Image:
+                nonlocal warned_missing_av
+                # Only fall back on UnidentifiedImageError; truncated/corrupt streams stay rejected.
+                if not isinstance(orig_exc, UnidentifiedImageError):
+                    raise orig_exc
+                try:
+                    from hyvis.video.extractor import decode_image_ffmpeg_fallback
+
+                    img = decode_image_ffmpeg_fallback(path)
+                except ImportError:
+                    with fallback_lock:
+                        if not warned_missing_av:
+                            warned_missing_av = True
+                            logger.warning(
+                                "FFmpeg image decode fallback is enabled, but PyAV ('av') is not installed."
+                            )
+                    raise orig_exc
+
+                with fallback_lock:
+                    fallback_paths.add(str(path))
+                return img
+
+            image_fallback = _static_ffmpeg_fallback if config.hyvis.ffmpeg_decode_fallback else None
+
+            def _commit_inferred_result(
+                fi: FileInfo,
+                raw_result: TagResult,
+                *,
+                decode_method: str | None = None,
+            ) -> int:
                 """Persist raw scores, filter tags, and stage/commit file completion."""
                 file_hash = fi.file_hash
                 db.upsert_file(
@@ -536,6 +574,7 @@ async def infer_files(
                     mime=fi.mime,
                     num_frames=fi.num_frames,
                     status=FileStatus.ACTIVE,
+                    decode_method=decode_method,
                 )
 
                 if cache_raw_enabled and cache_model_row >= 0:
@@ -573,17 +612,55 @@ async def infer_files(
                 )
                 return len(prefixed_tags) if is_final or prefixed_tags else 0
 
-            # Sub-pass B1: static images use the ordinary Vibe file loader.
+            # Sub-pass B1: static images use the ordinary Vibe file loader with per-item error isolation.
             if static_files:
                 static_inputs = {fi.file_hash: source.get_input(fi.file_hash) for fi in static_files}
                 async with _aclosing_iter(
-                    session.infer_async(static_inputs, batch_size=model_cfg.batch_size)
+                    session.infer_async(
+                        static_inputs,
+                        batch_size=model_cfg.batch_size,
+                        on_item_error="record",
+                        image_fallback_loader=image_fallback,
+                    )
                 ) as static_stream:
                     async for chunk in static_stream:
                         batch_processed = 0
                         batch_errors = 0
                         last_file_hash = None
                         last_tag_count = 0
+
+                        for err in chunk.errors:
+                            file_hash = str(err.input_ref)
+                            fi = file_info_map[file_hash]
+                            cause: BaseException = (
+                                err.exception.__cause__
+                                if err.exception is not None and err.exception.__cause__ is not None
+                                else (err.exception or RuntimeError(err.message))
+                            )
+                            if not isinstance(cause, Exception):
+                                cause = RuntimeError(str(cause))
+                            _handle_infer_error(exc=cause, file_hash=file_hash, fi=fi, db=db, stats=stats)
+                            batch_errors += 1
+
+                            is_media_error = isinstance(
+                                cause,
+                                (
+                                    UnidentifiedImageError,
+                                    OSError,
+                                    EOFError,
+                                    SyntaxError,
+                                    Image.DecompressionBombError,
+                                ),
+                            ) or err.message.startswith("Failed to load image")
+                            if not is_media_error:
+                                consecutive_errors += 1
+                                if consecutive_errors >= MAX_CONSECUTIVE_ERRORS:
+                                    session.cancel_current_inference()
+                                    stats.aborted_early = True
+                                    stats.abort_reason = (
+                                        f"Aborted: {consecutive_errors} consecutive errors (last: {cause})"
+                                    )
+                                    return stats
 
                         for item in chunk:
                             file_hash = str(item.input_ref)
@@ -594,7 +671,20 @@ async def infer_files(
                                     raise TypeError(
                                         f"Expected TagResult from tagger model, got {type(raw_result).__name__}"
                                     )
-                                tag_count = _commit_inferred_result(fi, raw_result)
+                                used_fb = bool(fi.local_path and str(Path(fi.local_path)) in fallback_paths)
+                                if used_fb:
+                                    stats.decode_fallback += 1
+                                    logger.warning(
+                                        "Decoded %s (%s) via FFmpeg fallback: %s",
+                                        file_hash[:8],
+                                        fi.mime,
+                                        fi.local_path,
+                                    )
+                                tag_count = _commit_inferred_result(
+                                    fi,
+                                    raw_result,
+                                    decode_method="ffmpeg_fallback" if used_fb else "pillow",
+                                )
                                 consecutive_errors = 0
                                 stats.ok += 1
                                 stats.total_tags_enqueued += tag_count
@@ -888,13 +978,15 @@ async def infer_files(
         cache_db.commit()
 
     logger.info(
-        "Model '%s' pass finished: inferred=%d, refiltered=%d, skipped=%d | zero_tags=%d, enqueued=%d tags | errors=%d",
+        "Model '%s' pass finished: inferred=%d, refiltered=%d, skipped=%d | zero_tags=%d, enqueued=%d tags | "
+        "decode_fallback=%d | errors=%d",
         model_cfg.model_id,
         stats.ok,
         stats.refiltered,
         stats.skipped,
         stats.zero_tags,
         stats.total_tags_enqueued,
+        stats.decode_fallback,
         stats.errors,
     )
     return stats
@@ -915,21 +1007,39 @@ def _handle_infer_error(
     stats: PhaseStats,
 ) -> None:
     msg = str(exc)
+    status = FileStatus.MISSING_ON_DISK if isinstance(exc, FileNotFoundError) else FileStatus.ERROR
+    is_truncated_or_corrupt = isinstance(exc, (OSError, EOFError, SyntaxError)) and not isinstance(
+        exc, (FileNotFoundError, PermissionError, UnidentifiedImageError)
+    )
+
     # Clear active progress line before printing error so it doesn't overwrite
     sys.stdout.write("\r" + " " * 80 + "\r")
     sys.stdout.flush()
-    logger.error("Inference error for %s: %s", file_hash[:8], msg)
+
+    if is_truncated_or_corrupt:
+        logger.error(
+            "Truncated/corrupt image skipped for %s (%s): %s — "
+            "the file may be visually broken on disk; if it opens and looks intact, please report this as a bug.",
+            file_hash,
+            fi.local_path or "no path",
+            msg,
+        )
+    else:
+        logger.error("Inference error for %s (%s): %s", file_hash, fi.local_path or "no path", msg)
+
     try:
         db.upsert_file(
             file_hash,
             mime=fi.mime,
             num_frames=fi.num_frames,
             file_path=fi.local_path,
-            status=FileStatus.ERROR,
+            status=status,
+            last_error=msg,
         )
         db.batch_tick(batch_size=10)
     except Exception as db_exc:
-        logger.error("Failed to update status for %s in DB: %s", file_hash[:8], db_exc)
+        logger.error("Failed to update status for %s in DB: %s", file_hash, db_exc)
+    stats.failed_files.append((file_hash, fi.local_path or "", msg))
     stats.errors += 1
 
 

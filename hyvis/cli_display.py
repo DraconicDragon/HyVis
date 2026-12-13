@@ -1,5 +1,6 @@
 import logging
 import sys
+from collections.abc import Sequence
 from typing import Any
 
 from hyvis.cli import get_version
@@ -434,6 +435,8 @@ def print_run_summary(
     total_zero_tags: int = 0,
     total_files_with_tags: int = 0,
     total_refiltered: int = 0,
+    total_decode_fallback: int = 0,
+    failed_files: Sequence[tuple[str, str, str]] = (),
 ) -> None:
     total_processed = total_infer_ok + total_refiltered + total_skipped
     print()
@@ -443,6 +446,8 @@ def print_run_summary(
         f"  Files     : {total_processed} total "
         f"({total_infer_ok} inferred, {total_refiltered} re-filtered (cpu), {total_skipped} skipped)"
     )
+    if total_decode_fallback > 0:
+        print(f"  Fallback  : {_c(f'{total_decode_fallback} file(s) decoded via FFmpeg fallback', YELLOW)}")
     if total_infer_err > 0:
         print(f"  Errors    : {_c(str(total_infer_err), RED)}")
     print(f"  Output    : {total_files_with_tags} with tags, {total_zero_tags} with zero tags")
@@ -459,6 +464,24 @@ def print_run_summary(
         print(f"  Push      : {push_summary}")
         if total_push_err:
             print(_c("  Tip: Run 'hyvis <config> --push-only' to retry failed pushes and process cleanups.", DIM))
+
+    if failed_files:
+        print()
+        print(_c(f"  Failed / Broken Files ({len(failed_files)})", RED, BOLD))
+        max_show = 10
+        for f_hash, f_path, f_err in failed_files[:max_show]:
+            path_disp = f_path or "(no path)"
+            err_short = f_err if len(f_err) <= 120 else f_err[:117] + "..."
+            print(f"    • {_c(f_hash[:8], DIM)}  {path_disp}")
+            print(f"      {_c(err_short, RED)}")
+        if len(failed_files) > max_show:
+            print(
+                _c(
+                    f"    ... and {len(failed_files) - max_show} more "
+                    "(check log file or known_files WHERE status='error').",
+                    DIM,
+                )
+            )
     print()
 
     # Mirror structured run summary into the log file
@@ -467,6 +490,7 @@ def print_run_summary(
         "  Status:    %s\n"
         "  Mode:      %s\n"
         "  Processed: %d total (%d inferred, %d re-filtered (cpu), %d skipped)\n"
+        "  Fallback:  %d decoded via FFmpeg fallback\n"
         "  Output:    %d files with tags, %d zero-tag files\n"
         "  Errors:    %d inference errors\n"
         "  Push:      %s\n"
@@ -477,6 +501,7 @@ def print_run_summary(
         total_infer_ok,
         total_refiltered,
         total_skipped,
+        total_decode_fallback,
         total_files_with_tags,
         total_zero_tags,
         total_infer_err,
