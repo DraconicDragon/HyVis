@@ -7,6 +7,7 @@ from __future__ import annotations
 import re
 import sys
 from collections import defaultdict
+from collections.abc import Mapping
 from pathlib import Path
 
 import vibe
@@ -100,7 +101,62 @@ def _format_recommended(desc: vibe.ModelDescriptor) -> str:
     return "<br>".join(parts)
 
 
-def _format_model_row(desc: vibe.ModelDescriptor) -> str:
+def _format_param_count(count: int | None) -> str:
+    if count is None:
+        return "—"
+    if count >= 1_000_000_000:
+        val = f"{count / 1_000_000_000:.2f}".rstrip("0").rstrip(".")
+        return f"`{val}B`"
+    if count >= 10_000_000:
+        return f"`{round(count / 1_000_000)}M`"
+    if count >= 1_000_000:
+        val = f"{count / 1_000_000:.1f}".rstrip("0").rstrip(".")
+        return f"`{val}M`"
+    if count >= 1_000:
+        return f"`{round(count / 1_000)}K`"
+    return f"`{count}`"
+
+
+def _extract_total_tags(specs: object | None) -> int | None:
+    if specs is None:
+        return None
+    total = getattr(specs, "total_tags", None)
+    if total is not None:
+        return int(total)
+    raw = getattr(specs, "tag_count", None)
+    if isinstance(raw, Mapping):
+        return sum(raw.values())
+    if isinstance(raw, int) and not isinstance(raw, bool):
+        return raw
+    return None
+
+
+def _format_tag_count(specs: object | None) -> str:
+    total = _extract_total_tags(specs)
+    return f"`{total:,}`" if total is not None else "—"
+
+
+def _format_dates(specs: object | None) -> str:
+    if specs is None:
+        return "—"
+    cutoff = getattr(specs, "cutoff_date", None)
+    release = getattr(specs, "release_date", None)
+    if cutoff and release:
+        return f"Cutoff: `{cutoff}`<br><small>Rel: `{release}`</small>"
+    if cutoff:
+        return f"Cutoff: `{cutoff}`"
+    if release:
+        return f"Rel: `{release}`"
+    return "—"
+
+
+def _format_model_row(
+    desc: vibe.ModelDescriptor,
+    *,
+    show_params: bool = False,
+    show_tags: bool = False,
+    show_dates: bool = False,
+) -> str:
     """Formats a single model's metadata as a row in a streamlined markdown table."""
     model_id = desc.identity.model_id
     display_name = desc.identity.display_name
@@ -116,20 +172,70 @@ def _format_model_row(desc: vibe.ModelDescriptor) -> str:
     id_cell = f'<a id="{model_id_slug}"></a>`{model_id}`'
 
     backends = _format_backends(desc)
+    specs = getattr(desc, "specs", None)
 
     has_tlt = "ThresholdProvider" in desc.capabilities
     tlt_val = "✔️" if has_tlt else "—"
 
     recommended = _format_recommended(desc)
 
-    columns = [
-        name_cell,
-        id_cell,
-        backends,
-        tlt_val,
-        recommended,
-    ]
+    columns = [name_cell, id_cell, backends]
+    if show_params:
+        columns.append(_format_param_count(getattr(specs, "param_count", None) if specs else None))
+    if show_tags:
+        columns.append(_format_tag_count(specs))
+    if show_dates:
+        columns.append(_format_dates(specs))
+    columns.extend([tlt_val, recommended])
+
     return "| " + " | ".join(columns) + " |"
+
+
+def _format_family_notes(family_models: list[vibe.ModelDescriptor]) -> list[str]:
+    """Render ModelNotes for a family beneath its table without crowding table columns."""
+    visible_blocks: list[str] = []
+    tech_bullets: list[str] = []
+
+    for desc in family_models:
+        notes = getattr(desc, "notes", ()) or ()
+        for note in notes:
+            level_val = getattr(note.level, "value", str(note.level)).lower()
+            name = _escape_markdown_cell(desc.identity.display_name)
+            title = _escape_markdown_cell(note.title)
+            msg = note.message.replace("\n", " ")
+
+            if level_val == "technical":
+                tech_bullets.append(f"- **{name} – {title}:** {msg}")
+            elif level_val == "caveat":
+                visible_blocks.extend(
+                    [
+                        "> [!IMPORTANT]",
+                        f"> **{name} – {title}:** {msg}",
+                        "",
+                    ]
+                )
+            else:
+                visible_blocks.extend(
+                    [
+                        "> [!NOTE]",
+                        f"> **{name} – {title}:** {msg}",
+                        "",
+                    ]
+                )
+
+    out = list(visible_blocks)
+    if tech_bullets:
+        out.extend(
+            [
+                "<details><summary>Technical Notes</summary>",
+                "",
+                *tech_bullets,
+                "",
+                "</details>",
+                "",
+            ]
+        )
+    return out
 
 
 def build_markdown() -> str:
@@ -156,6 +262,9 @@ def build_markdown() -> str:
         "The currently supported models are trained with exclusive focus on illustrations and artwork.",
         "Performance will naturally degrade when processing photographic or real-world content, though results may still be usable.",
         "Please open an issue if you know of any models and want HyVis to support them.",
+        "",
+        "> [!IMPORTANT]",
+        "> If you plan on using any model from the AnimeTimm family, please read this section beforehand: [Hugging Face Gated Repositories](#hugging-face-gated-repositories-animetimm-models)",
         "",
         "## Table of Contents",
         "",
@@ -202,10 +311,14 @@ def build_markdown() -> str:
             "",
             "### Hugging Face Gated Repositories (AnimeTimm Models)",
             "",
-            "AnimeTimm (`at-`) models are hosted in gated repositories. For automatic downloading via hyvis (leaving the source empty), you must link a Hugging Face account, accept the repository access prompt, and set your User Access Token to the `HF_TOKEN` environment variable.",
+            "AnimeTimm (`at-`) models are hosted in gated repositories. For automatic downloading via hyvis (leaving the source empty), you must link a Hugging Face account, accept the repository access prompt, and set your User Access Token to the `HF_TOKEN` environment variable.  \n",
+            "There is currently no config option to set your HF token (but maybe soon™️), and the UI doesn't expose an option either, so environment variable is currently the only way besides logging into your HuggingFace account with the hf-cli ",
             "",
             "> [!NOTE]",
             "> Requesting access explicitly shares your email address with the repository owner. If you prefer to avoid this, maybe you can find a kind soul who will reupload the model.",
+            ">",
+            "> This person has mirrored the most notable models in public repositories: https://huggingface.co/Mooshie. You can use the `source` config option to point to these public repositories instead of the gated ones.",
+            '> Example: `source = "Mooshie/caformer_b36.dbv4-full"`',
             "",
             "### Special Mentions",
             "",
@@ -239,17 +352,49 @@ def build_markdown() -> str:
             key=lambda d: d.identity.display_name.lower() or d.identity.model_id,
         )
 
+        show_params = any(getattr(getattr(d, "specs", None), "param_count", None) is not None for d in family_models)
+        show_tags = any(_extract_total_tags(getattr(d, "specs", None)) is not None for d in family_models)
+        show_dates = any(
+            getattr(getattr(d, "specs", None), "cutoff_date", None) is not None
+            or getattr(getattr(d, "specs", None), "release_date", None) is not None
+            for d in family_models
+        )
+
+        headers = ["Model Name", "Model ID", "Backends"]
+        aligns = [":---", ":---", ":---"]
+        if show_params:
+            headers.append("Params")
+            aligns.append(":---:")
+        if show_tags:
+            headers.append("Tags")
+            aligns.append(":---:")
+        if show_dates:
+            headers.append("Dates")
+            aligns.append(":---")
+        headers.extend(["[TLT](#legend)", "[Recommended](#legend)"])
+        aligns.extend([":---:", ":---"])
+
         lines.extend(
             [
                 f"## {family_name}",
                 "",
-                "| Model Name | Model ID | Backends | [TLT](#legend) | [Recommended](#legend) |",
-                "| :--- | :--- | :--- | :---: | :--- |",
+                "| " + " | ".join(headers) + " |",
+                "| " + " | ".join(aligns) + " |",
             ]
         )
 
         for desc in family_models:
-            lines.append(_format_model_row(desc))
+            lines.append(
+                _format_model_row(
+                    desc,
+                    show_params=show_params,
+                    show_tags=show_tags,
+                    show_dates=show_dates,
+                )
+            )
+
+        lines.append("")
+        lines.extend(_format_family_notes(family_models))
 
         lines.extend([""])
 

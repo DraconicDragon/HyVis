@@ -11,7 +11,6 @@ Please open an issue if you know of any models and want HyVis to support them.
 > [!IMPORTANT]
 > If you plan on using any model from the AnimeTimm family, please read this section beforehand: [Hugging Face Gated Repositories](#hugging-face-gated-repositories-animetimm-models)
 
-
 ## Table of Contents
 
 - [Recommended Models](#recommended-models)
@@ -50,10 +49,15 @@ Please open an issue if you know of any models and want HyVis to support them.
 
 ### Hugging Face Gated Repositories (AnimeTimm Models)
 
-AnimeTimm (`at-`) models are hosted in gated repositories. For automatic downloading via hyvis (leaving the source empty), you must link a Hugging Face account, accept the repository access prompt, and set your User Access Token to the `HF_TOKEN` environment variable. There is currently no config option to set your HF token (but maybe soon™️), and the UI doesn't expose an option either, so environment variable is currently the only way besides logging into your HuggingFace account with the hf-cli 
+AnimeTimm (`at-`) models are hosted in gated repositories. For automatic downloading via hyvis (leaving the source empty), you must link a Hugging Face account, accept the repository access prompt, and set your User Access Token to the `HF_TOKEN` environment variable.  
+
+There is currently no config option to set your HF token (but maybe soon™️), and the UI doesn't expose an option either, so environment variable is currently the only way besides logging into your HuggingFace account with the hf-cli 
 
 > [!NOTE]
 > Requesting access explicitly shares your email address with the repository owner. If you prefer to avoid this, maybe you can find a kind soul who will reupload the model.
+>
+> This person has mirrored the most notable models in public repositories: https://huggingface.co/Mooshie. You can use the `source` config option to point to these public repositories instead of the gated ones.
+> Example: `source = "Mooshie/caformer_b36.dbv4-full"`
 
 ### Special Mentions
 
@@ -73,56 +77,76 @@ AnimeTimm (`at-`) models are hosted in gated repositories. For automatic downloa
 
 ## AnimeTimm Taggers (dbv4-full)
 
-| Model Name | Model ID | Backends | [TLT](#legend) | [Recommended](#legend) |
-| :--- | :--- | :--- | :---: | :--- |
-| **[AnimeTimm CaFormer B36](https://huggingface.co/animetimm/caformer_b36.dbv4-full)** | <a id="at-caformer-b36-dbv4-full"></a>`at-caformer-b36-dbv4-full` | ![ONNX](https://img.shields.io/badge/-%23005C99?logo=onnx&logoColor=white) ![PyTorch](https://img.shields.io/badge/-%23EE4C2C?logo=pytorch&logoColor=white) | ✔️ | `0.39`<br><small>(character: `0.47`)</small> |
-| **[AnimeTimm CaFormer M36](https://huggingface.co/animetimm/caformer_m36.dbv4-full)** | <a id="at-caformer-m36-dbv4-full"></a>`at-caformer-m36-dbv4-full` | ![ONNX](https://img.shields.io/badge/-%23005C99?logo=onnx&logoColor=white) ![PyTorch](https://img.shields.io/badge/-%23EE4C2C?logo=pytorch&logoColor=white) | ✔️ | `0.37`<br><small>(character: `0.45`, rating: `0.4`)</small> |
-| **[AnimeTimm CaFormer S18](https://huggingface.co/animetimm/caformer_s18.dbv4-full)** | <a id="at-caformer-s18-dbv4-full"></a>`at-caformer-s18-dbv4-full` | ![ONNX](https://img.shields.io/badge/-%23005C99?logo=onnx&logoColor=white) ![PyTorch](https://img.shields.io/badge/-%23EE4C2C?logo=pytorch&logoColor=white) | ✔️ | `0.35`<br><small>(character: `0.43`, rating: `0.38`)</small> |
-| **[AnimeTimm CaFormer S36](https://huggingface.co/animetimm/caformer_s36.dbv4-full)** | <a id="at-caformer-s36-dbv4-full"></a>`at-caformer-s36-dbv4-full` | ![ONNX](https://img.shields.io/badge/-%23005C99?logo=onnx&logoColor=white) ![PyTorch](https://img.shields.io/badge/-%23EE4C2C?logo=pytorch&logoColor=white) | ✔️ | `0.37`<br><small>(character: `0.49`, rating: `0.39`)</small> |
-| **[AnimeTimm ConvNeXt Base](https://huggingface.co/animetimm/convnext_base.dbv4-full)** | <a id="at-convnext-base-dbv4-full"></a>`at-convnext-base-dbv4-full` | ![ONNX](https://img.shields.io/badge/-%23005C99?logo=onnx&logoColor=white) ![PyTorch](https://img.shields.io/badge/-%23EE4C2C?logo=pytorch&logoColor=white) | ✔️ | `0.4`<br><small>(character: `0.66`)</small> |
-| **[AnimeTimm ConvNeXtV2 Huge](https://huggingface.co/animetimm/convnextv2_huge.dbv4-full)** | <a id="at-convnextv2-huge-dbv4-full"></a>`at-convnextv2-huge-dbv4-full` | ![PyTorch](https://img.shields.io/badge/-%23EE4C2C?logo=pytorch&logoColor=white) | ✔️ | `0.38`<br><small>(character: `0.51`, rating: `0.24`)</small> |
-| **[AnimeTimm Eva02 Large Patch14 448](https://huggingface.co/animetimm/eva02_large_patch14_448.dbv4-full)** | <a id="at-eva02-large-patch14-448-dbv4-full"></a>`at-eva02-large-patch14-448-dbv4-full` | ![ONNX](https://img.shields.io/badge/-%23005C99?logo=onnx&logoColor=white) ![PyTorch](https://img.shields.io/badge/-%23EE4C2C?logo=pytorch&logoColor=white) | ✔️ | `0.39`<br><small>(character: `0.61`, rating: `0.38`)</small> |
-| **[AnimeTimm MobileNetV3 Large 100](https://huggingface.co/animetimm/mobilenetv3_large_100.dbv4-full)** | <a id="at-mobilenetv3-large-100-dbv4-full"></a>`at-mobilenetv3-large-100-dbv4-full` | ![ONNX](https://img.shields.io/badge/-%23005C99?logo=onnx&logoColor=white) ![PyTorch](https://img.shields.io/badge/-%23EE4C2C?logo=pytorch&logoColor=white) | ✔️ | `0.27`<br><small>(character: `0.33`, rating: `0.37`)</small> |
-| **[AnimeTimm MobileNetV3 Large 150d](https://huggingface.co/animetimm/mobilenetv3_large_150d.dbv4-full)** | <a id="at-mobilenetv3-large-150d-dbv4-full"></a>`at-mobilenetv3-large-150d-dbv4-full` | ![ONNX](https://img.shields.io/badge/-%23005C99?logo=onnx&logoColor=white) ![PyTorch](https://img.shields.io/badge/-%23EE4C2C?logo=pytorch&logoColor=white) | ✔️ | `0.31`<br><small>(character: `0.37`, rating: `0.37`)</small> |
-| **[AnimeTimm MobileNetV4 Conv AA Large](https://huggingface.co/animetimm/mobilenetv4_conv_aa_large.dbv4-full)** | <a id="at-mobilenetv4-conv-aa-large-dbv4-full"></a>`at-mobilenetv4-conv-aa-large-dbv4-full` | ![ONNX](https://img.shields.io/badge/-%23005C99?logo=onnx&logoColor=white) ![PyTorch](https://img.shields.io/badge/-%23EE4C2C?logo=pytorch&logoColor=white) | ✔️ | `0.33`<br><small>(character: `0.42`, rating: `0.38`)</small> |
-| **[AnimeTimm MobileNetV4 Conv Small](https://huggingface.co/animetimm/mobilenetv4_conv_small.dbv4-full)** | <a id="at-mobilenetv4-conv-small-dbv4-full"></a>`at-mobilenetv4-conv-small-dbv4-full` | ![ONNX](https://img.shields.io/badge/-%23005C99?logo=onnx&logoColor=white) ![PyTorch](https://img.shields.io/badge/-%23EE4C2C?logo=pytorch&logoColor=white) | ✔️ | `0.28`<br><small>(character: `0.32`, rating: `0.37`)</small> |
-| **[AnimeTimm MobileNetV4 Conv Small 050](https://huggingface.co/animetimm/mobilenetv4_conv_small_050.dbv4-full)** | <a id="at-mobilenetv4-conv-small-050-dbv4-full"></a>`at-mobilenetv4-conv-small-050-dbv4-full` | ![ONNX](https://img.shields.io/badge/-%23005C99?logo=onnx&logoColor=white) ![PyTorch](https://img.shields.io/badge/-%23EE4C2C?logo=pytorch&logoColor=white) | ✔️ | `0.16`<br><small>(character: `0.14`, rating: `0.34`)</small> |
-| **[AnimeTimm ResNet101](https://huggingface.co/animetimm/resnet101.dbv4-full)** | <a id="at-resnet101-dbv4-full"></a>`at-resnet101-dbv4-full` | ![ONNX](https://img.shields.io/badge/-%23005C99?logo=onnx&logoColor=white) ![PyTorch](https://img.shields.io/badge/-%23EE4C2C?logo=pytorch&logoColor=white) | ✔️ | `0.33`<br><small>(character: `0.49`, rating: `0.4`)</small> |
-| **[AnimeTimm ResNet152](https://huggingface.co/animetimm/resnet152.dbv4-full)** | <a id="at-resnet152-dbv4-full"></a>`at-resnet152-dbv4-full` | ![ONNX](https://img.shields.io/badge/-%23005C99?logo=onnx&logoColor=white) ![PyTorch](https://img.shields.io/badge/-%23EE4C2C?logo=pytorch&logoColor=white) | ✔️ | `0.35`<br><small>(character: `0.48`, rating: `0.38`)</small> |
-| **[AnimeTimm ResNet18](https://huggingface.co/animetimm/resnet18.dbv4-full)** | <a id="at-resnet18-dbv4-full"></a>`at-resnet18-dbv4-full` | ![ONNX](https://img.shields.io/badge/-%23005C99?logo=onnx&logoColor=white) ![PyTorch](https://img.shields.io/badge/-%23EE4C2C?logo=pytorch&logoColor=white) | ✔️ | `0.3`<br><small>(character: `0.48`, rating: `0.38`)</small> |
-| **[AnimeTimm ResNet34](https://huggingface.co/animetimm/resnet34.dbv4-full)** | <a id="at-resnet34-dbv4-full"></a>`at-resnet34-dbv4-full` | ![ONNX](https://img.shields.io/badge/-%23005C99?logo=onnx&logoColor=white) ![PyTorch](https://img.shields.io/badge/-%23EE4C2C?logo=pytorch&logoColor=white) | ✔️ | `0.32`<br><small>(character: `0.48`, rating: `0.37`)</small> |
-| **[AnimeTimm ResNet50](https://huggingface.co/animetimm/resnet50.dbv4-full)** | <a id="at-resnet50-dbv4-full"></a>`at-resnet50-dbv4-full` | ![ONNX](https://img.shields.io/badge/-%23005C99?logo=onnx&logoColor=white) ![PyTorch](https://img.shields.io/badge/-%23EE4C2C?logo=pytorch&logoColor=white) | ✔️ | `0.34`<br><small>(character: `0.53`, rating: `0.37`)</small> |
-| **[AnimeTimm SwinV2 Base Window8 256](https://huggingface.co/animetimm/swinv2_base_window8_256.dbv4-full)** | <a id="at-swinv2-base-window8-256-dbv4-full"></a>`at-swinv2-base-window8-256-dbv4-full` | ![ONNX](https://img.shields.io/badge/-%23005C99?logo=onnx&logoColor=white) ![PyTorch](https://img.shields.io/badge/-%23EE4C2C?logo=pytorch&logoColor=white) | ✔️ | `0.41`<br><small>(character: `0.59`)</small> |
-| **[AnimeTimm SwinV2 Base Window8 256 (artist tags only)](https://huggingface.co/animetimm/swinv2_base_window8_256.dbv4a-full)** | <a id="at-swinv2-base-window8-256-dbv4a-full"></a>`at-swinv2-base-window8-256-dbv4a-full` | ![ONNX](https://img.shields.io/badge/-%23005C99?logo=onnx&logoColor=white) ![PyTorch](https://img.shields.io/badge/-%23EE4C2C?logo=pytorch&logoColor=white) | ✔️ | `0.67` |
-| **[AnimeTimm ViT Base Patch16 224](https://huggingface.co/animetimm/vit_base_patch16_224.dbv4-full)** | <a id="at-vit-base-patch16-224-dbv4-full"></a>`at-vit-base-patch16-224-dbv4-full` | ![ONNX](https://img.shields.io/badge/-%23005C99?logo=onnx&logoColor=white) ![PyTorch](https://img.shields.io/badge/-%23EE4C2C?logo=pytorch&logoColor=white) | ✔️ | `0.38`<br><small>(character: `0.57`, rating: `0.39`)</small> |
+| Model Name | Model ID | Backends | Params | Tags | Dates | [TLT](#legend) | [Recommended](#legend) |
+| :--- | :--- | :--- | :---: | :---: | :--- | :---: | :--- |
+| **[AnimeTimm CaFormer B36](https://huggingface.co/animetimm/caformer_b36.dbv4-full)** | <a id="at-caformer-b36-dbv4-full"></a>`at-caformer-b36-dbv4-full` | ![ONNX](https://img.shields.io/badge/-%23005C99?logo=onnx&logoColor=white) ![PyTorch](https://img.shields.io/badge/-%23EE4C2C?logo=pytorch&logoColor=white) | `134M` | `12,476` | Cutoff: `2025-05-03`<br><small>Rel: `2025-05-30`</small> | ✔️ | `0.39`<br><small>(character: `0.47`)</small> |
+| **[AnimeTimm CaFormer M36](https://huggingface.co/animetimm/caformer_m36.dbv4-full)** | <a id="at-caformer-m36-dbv4-full"></a>`at-caformer-m36-dbv4-full` | ![ONNX](https://img.shields.io/badge/-%23005C99?logo=onnx&logoColor=white) ![PyTorch](https://img.shields.io/badge/-%23EE4C2C?logo=pytorch&logoColor=white) | `83M` | `12,476` | Cutoff: `2025-05-03`<br><small>Rel: `2025-05-30`</small> | ✔️ | `0.37`<br><small>(character: `0.45`, rating: `0.4`)</small> |
+| **[AnimeTimm CaFormer S18](https://huggingface.co/animetimm/caformer_s18.dbv4-full)** | <a id="at-caformer-s18-dbv4-full"></a>`at-caformer-s18-dbv4-full` | ![ONNX](https://img.shields.io/badge/-%23005C99?logo=onnx&logoColor=white) ![PyTorch](https://img.shields.io/badge/-%23EE4C2C?logo=pytorch&logoColor=white) | `50M` | `12,476` | Cutoff: `2025-05-03`<br><small>Rel: `2025-09-11`</small> | ✔️ | `0.35`<br><small>(character: `0.43`, rating: `0.38`)</small> |
+| **[AnimeTimm CaFormer S36](https://huggingface.co/animetimm/caformer_s36.dbv4-full)** | <a id="at-caformer-s36-dbv4-full"></a>`at-caformer-s36-dbv4-full` | ![ONNX](https://img.shields.io/badge/-%23005C99?logo=onnx&logoColor=white) ![PyTorch](https://img.shields.io/badge/-%23EE4C2C?logo=pytorch&logoColor=white) | `63M` | `12,476` | Cutoff: `2025-05-03`<br><small>Rel: `2025-05-30`</small> | ✔️ | `0.37`<br><small>(character: `0.49`, rating: `0.39`)</small> |
+| **[AnimeTimm ConvNeXt Base](https://huggingface.co/animetimm/convnext_base.dbv4-full)** | <a id="at-convnext-base-dbv4-full"></a>`at-convnext-base-dbv4-full` | ![ONNX](https://img.shields.io/badge/-%23005C99?logo=onnx&logoColor=white) ![PyTorch](https://img.shields.io/badge/-%23EE4C2C?logo=pytorch&logoColor=white) | `100M` | `12,476` | Cutoff: `2025-05-03`<br><small>Rel: `2025-05-30`</small> | ✔️ | `0.4`<br><small>(character: `0.66`)</small> |
+| **[AnimeTimm ConvNeXtV2 Huge](https://huggingface.co/animetimm/convnextv2_huge.dbv4-full)** | <a id="at-convnextv2-huge-dbv4-full"></a>`at-convnextv2-huge-dbv4-full` | ![PyTorch](https://img.shields.io/badge/-%23EE4C2C?logo=pytorch&logoColor=white) | `693M` | `12,476` | Cutoff: `2025-05-03`<br><small>Rel: `2025-10-22`</small> | ✔️ | `0.38`<br><small>(character: `0.51`, rating: `0.24`)</small> |
+| **[AnimeTimm Eva02 Large Patch14 448](https://huggingface.co/animetimm/eva02_large_patch14_448.dbv4-full)** | <a id="at-eva02-large-patch14-448-dbv4-full"></a>`at-eva02-large-patch14-448-dbv4-full` | ![ONNX](https://img.shields.io/badge/-%23005C99?logo=onnx&logoColor=white) ![PyTorch](https://img.shields.io/badge/-%23EE4C2C?logo=pytorch&logoColor=white) | `317M` | `12,476` | Cutoff: `2025-05-03`<br><small>Rel: `2025-05-30`</small> | ✔️ | `0.39`<br><small>(character: `0.61`, rating: `0.38`)</small> |
+| **[AnimeTimm MobileNetV3 Large 100](https://huggingface.co/animetimm/mobilenetv3_large_100.dbv4-full)** | <a id="at-mobilenetv3-large-100-dbv4-full"></a>`at-mobilenetv3-large-100-dbv4-full` | ![ONNX](https://img.shields.io/badge/-%23005C99?logo=onnx&logoColor=white) ![PyTorch](https://img.shields.io/badge/-%23EE4C2C?logo=pytorch&logoColor=white) | `20M` | `12,476` | Cutoff: `2025-05-03`<br><small>Rel: `2025-05-30`</small> | ✔️ | `0.27`<br><small>(character: `0.33`, rating: `0.37`)</small> |
+| **[AnimeTimm MobileNetV3 Large 150d](https://huggingface.co/animetimm/mobilenetv3_large_150d.dbv4-full)** | <a id="at-mobilenetv3-large-150d-dbv4-full"></a>`at-mobilenetv3-large-150d-dbv4-full` | ![ONNX](https://img.shields.io/badge/-%23005C99?logo=onnx&logoColor=white) ![PyTorch](https://img.shields.io/badge/-%23EE4C2C?logo=pytorch&logoColor=white) | `29M` | `12,476` | Cutoff: `2025-05-03`<br><small>Rel: `2025-05-30`</small> | ✔️ | `0.31`<br><small>(character: `0.37`, rating: `0.37`)</small> |
+| **[AnimeTimm MobileNetV4 Conv AA Large](https://huggingface.co/animetimm/mobilenetv4_conv_aa_large.dbv4-full)** | <a id="at-mobilenetv4-conv-aa-large-dbv4-full"></a>`at-mobilenetv4-conv-aa-large-dbv4-full` | ![ONNX](https://img.shields.io/badge/-%23005C99?logo=onnx&logoColor=white) ![PyTorch](https://img.shields.io/badge/-%23EE4C2C?logo=pytorch&logoColor=white) | `47M` | `12,476` | Cutoff: `2025-05-03`<br><small>Rel: `2025-05-30`</small> | ✔️ | `0.33`<br><small>(character: `0.42`, rating: `0.38`)</small> |
+| **[AnimeTimm MobileNetV4 Conv Small](https://huggingface.co/animetimm/mobilenetv4_conv_small.dbv4-full)** | <a id="at-mobilenetv4-conv-small-dbv4-full"></a>`at-mobilenetv4-conv-small-dbv4-full` | ![ONNX](https://img.shields.io/badge/-%23005C99?logo=onnx&logoColor=white) ![PyTorch](https://img.shields.io/badge/-%23EE4C2C?logo=pytorch&logoColor=white) | `18M` | `12,476` | Cutoff: `2025-05-03`<br><small>Rel: `2025-05-30`</small> | ✔️ | `0.28`<br><small>(character: `0.32`, rating: `0.37`)</small> |
+| **[AnimeTimm MobileNetV4 Conv Small 050](https://huggingface.co/animetimm/mobilenetv4_conv_small_050.dbv4-full)** | <a id="at-mobilenetv4-conv-small-050-dbv4-full"></a>`at-mobilenetv4-conv-small-050-dbv4-full` | ![ONNX](https://img.shields.io/badge/-%23005C99?logo=onnx&logoColor=white) ![PyTorch](https://img.shields.io/badge/-%23EE4C2C?logo=pytorch&logoColor=white) | `17M` | `12,476` | Cutoff: `2025-05-03`<br><small>Rel: `2025-09-14`</small> | ✔️ | `0.16`<br><small>(character: `0.14`, rating: `0.34`)</small> |
+| **[AnimeTimm ResNet101](https://huggingface.co/animetimm/resnet101.dbv4-full)** | <a id="at-resnet101-dbv4-full"></a>`at-resnet101-dbv4-full` | ![ONNX](https://img.shields.io/badge/-%23005C99?logo=onnx&logoColor=white) ![PyTorch](https://img.shields.io/badge/-%23EE4C2C?logo=pytorch&logoColor=white) | `68M` | `12,476` | Cutoff: `2025-05-03`<br><small>Rel: `2025-09-26`</small> | ✔️ | `0.33`<br><small>(character: `0.49`, rating: `0.4`)</small> |
+| **[AnimeTimm ResNet152](https://huggingface.co/animetimm/resnet152.dbv4-full)** | <a id="at-resnet152-dbv4-full"></a>`at-resnet152-dbv4-full` | ![ONNX](https://img.shields.io/badge/-%23005C99?logo=onnx&logoColor=white) ![PyTorch](https://img.shields.io/badge/-%23EE4C2C?logo=pytorch&logoColor=white) | `84M` | `12,476` | Cutoff: `2025-05-03`<br><small>Rel: `2025-09-23`</small> | ✔️ | `0.35`<br><small>(character: `0.48`, rating: `0.38`)</small> |
+| **[AnimeTimm ResNet18](https://huggingface.co/animetimm/resnet18.dbv4-full)** | <a id="at-resnet18-dbv4-full"></a>`at-resnet18-dbv4-full` | ![ONNX](https://img.shields.io/badge/-%23005C99?logo=onnx&logoColor=white) ![PyTorch](https://img.shields.io/badge/-%23EE4C2C?logo=pytorch&logoColor=white) | `18M` | `12,476` | Cutoff: `2025-05-03`<br><small>Rel: `2025-09-29`</small> | ✔️ | `0.3`<br><small>(character: `0.48`, rating: `0.38`)</small> |
+| **[AnimeTimm ResNet34](https://huggingface.co/animetimm/resnet34.dbv4-full)** | <a id="at-resnet34-dbv4-full"></a>`at-resnet34-dbv4-full` | ![ONNX](https://img.shields.io/badge/-%23005C99?logo=onnx&logoColor=white) ![PyTorch](https://img.shields.io/badge/-%23EE4C2C?logo=pytorch&logoColor=white) | `28M` | `12,476` | Cutoff: `2025-05-03`<br><small>Rel: `2025-09-26`</small> | ✔️ | `0.32`<br><small>(character: `0.48`, rating: `0.37`)</small> |
+| **[AnimeTimm ResNet50](https://huggingface.co/animetimm/resnet50.dbv4-full)** | <a id="at-resnet50-dbv4-full"></a>`at-resnet50-dbv4-full` | ![ONNX](https://img.shields.io/badge/-%23005C99?logo=onnx&logoColor=white) ![PyTorch](https://img.shields.io/badge/-%23EE4C2C?logo=pytorch&logoColor=white) | `49M` | `12,476` | Cutoff: `2025-05-03`<br><small>Rel: `2025-09-18`</small> | ✔️ | `0.34`<br><small>(character: `0.53`, rating: `0.37`)</small> |
+| **[AnimeTimm SwinV2 Base Window8 256](https://huggingface.co/animetimm/swinv2_base_window8_256.dbv4-full)** | <a id="at-swinv2-base-window8-256-dbv4-full"></a>`at-swinv2-base-window8-256-dbv4-full` | ![ONNX](https://img.shields.io/badge/-%23005C99?logo=onnx&logoColor=white) ![PyTorch](https://img.shields.io/badge/-%23EE4C2C?logo=pytorch&logoColor=white) | `100M` | `12,476` | Cutoff: `2025-05-03`<br><small>Rel: `2025-05-30`</small> | ✔️ | `0.41`<br><small>(character: `0.59`)</small> |
+| **[AnimeTimm SwinV2 Base Window8 256 (artist tags only)](https://huggingface.co/animetimm/swinv2_base_window8_256.dbv4a-full)** | <a id="at-swinv2-base-window8-256-dbv4a-full"></a>`at-swinv2-base-window8-256-dbv4a-full` | ![ONNX](https://img.shields.io/badge/-%23005C99?logo=onnx&logoColor=white) ![PyTorch](https://img.shields.io/badge/-%23EE4C2C?logo=pytorch&logoColor=white) | `88M` | `650` | Cutoff: `~2025-05`<br><small>Rel: `2025-11-05`</small> | ✔️ | `0.67` |
+| **[AnimeTimm ViT Base Patch16 224](https://huggingface.co/animetimm/vit_base_patch16_224.dbv4-full)** | <a id="at-vit-base-patch16-224-dbv4-full"></a>`at-vit-base-patch16-224-dbv4-full` | ![ONNX](https://img.shields.io/badge/-%23005C99?logo=onnx&logoColor=white) ![PyTorch](https://img.shields.io/badge/-%23EE4C2C?logo=pytorch&logoColor=white) | `96M` | `12,476` | Cutoff: `2025-05-03`<br><small>Rel: `2025-05-30`</small> | ✔️ | `0.38`<br><small>(character: `0.57`, rating: `0.39`)</small> |
+
 
 ## Lodestone's Taggerine
 
-| Model Name | Model ID | Backends | [TLT](#legend) | [Recommended](#legend) |
-| :--- | :--- | :--- | :---: | :--- |
-| **[Taggerine](https://huggingface.co/lodestones/taggerine)** | <a id="taggerine"></a>`taggerine` | ![PyTorch](https://img.shields.io/badge/-%23EE4C2C?logo=pytorch&logoColor=white) | — | — |
+| Model Name | Model ID | Backends | Params | Tags | Dates | [TLT](#legend) | [Recommended](#legend) |
+| :--- | :--- | :--- | :---: | :---: | :--- | :---: | :--- |
+| **[Taggerine](https://huggingface.co/lodestones/taggerine)** | <a id="taggerine"></a>`taggerine` | ![PyTorch](https://img.shields.io/badge/-%23EE4C2C?logo=pytorch&logoColor=white) | `1.32B` | `74,625` | Rel: `2026-04-23` | — | — |
+
+> [!IMPORTANT]
+> **Taggerine – Inaccuracy and 'dirty' tags:** This model may not be accurate and also output useless tags like `1:1`, `commentary_request`, `copyright_request`, etc. While most unwanted tags will be in the `meta` category, some will also be in other categories.
+
+<details><summary>Technical Notes</summary>
+
+- **Taggerine – Aspect-ratio batching:** Supports true batching only across images that share the same resized aspect ratio; mixed-ratio batches fall back to sequential execution.
+
+</details>
+
 
 ## PixAI Taggers
 
-| Model Name | Model ID | Backends | [TLT](#legend) | [Recommended](#legend) |
-| :--- | :--- | :--- | :---: | :--- |
-| **[PixAI Tagger v1.0](https://huggingface.co/pixai-labs/pixai-tagger-v1.0)** | <a id="pixai-tagger-v10"></a>`pixai-tagger-v1.0` | ![PyTorch](https://img.shields.io/badge/-%23EE4C2C?logo=pytorch&logoColor=white) | — | `0.2`<br><small>(general: `0.17`, character: `0.27`, copyright: `0.24`, style: `0.15`, meta: `0.17`, rating: `0.41`)</small> |
+| Model Name | Model ID | Backends | Params | Tags | Dates | [TLT](#legend) | [Recommended](#legend) |
+| :--- | :--- | :--- | :---: | :---: | :--- | :---: | :--- |
+| **[PixAI Tagger v1.0](https://huggingface.co/pixai-labs/pixai-tagger-v1.0)** | <a id="pixai-tagger-v10"></a>`pixai-tagger-v1.0` | ![PyTorch](https://img.shields.io/badge/-%23EE4C2C?logo=pytorch&logoColor=white) | `486M` | `30,877` | Cutoff: `2026-05`<br><small>Rel: `2026-09-16`</small> | — | `0.2`<br><small>(general: `0.17`, character: `0.27`, copyright: `0.24`, style: `0.15`, meta: `0.17`, rating: `0.41`)</small> |
+
+> [!IMPORTANT]
+> **PixAI Tagger v1.0 – Non-standard rating tags:** Outputs rating tags as `rating:g`, `rating:s`, `rating:q`, and `rating:e` instead of `general`, `sensitive`, `questionable`, and `explicit`.
+
+> [!NOTE]
+> **PixAI Tagger v1.0 – Category Tags Info:** The tags of the `style` category this model outputs are Danbooru artist tags.
+
 
 ## RedRocket JTP Hydra Taggers
 
-| Model Name | Model ID | Backends | [TLT](#legend) | [Recommended](#legend) |
-| :--- | :--- | :--- | :---: | :--- |
-| **[Hydra 3.5](https://huggingface.co/RedRocket/Hydra)** | <a id="hydra-35"></a>`hydra-3.5` | ![PyTorch](https://img.shields.io/badge/-%23EE4C2C?logo=pytorch&logoColor=white) | ✔️ | `0.72`<br><small>(character: `0.65`, copyright: `0.71`, lore: `0.59`, species: `0.74`)</small> |
-| **[JTP-3 Hydra](https://huggingface.co/RedRocket/Hydra)** | <a id="jtp-3"></a>`jtp-3` | ![PyTorch](https://img.shields.io/badge/-%23EE4C2C?logo=pytorch&logoColor=white) | ✔️ | `0.75`<br><small>(character: `0.71`, copyright: `0.78`, general: `0.74`, lore: `0.64`, meta: `0.76`, species: `0.77`)</small> |
+| Model Name | Model ID | Backends | Params | Tags | Dates | [TLT](#legend) | [Recommended](#legend) |
+| :--- | :--- | :--- | :---: | :---: | :--- | :---: | :--- |
+| **[Hydra 3.5](https://huggingface.co/RedRocket/Hydra)** | <a id="hydra-35"></a>`hydra-3.5` | ![PyTorch](https://img.shields.io/badge/-%23EE4C2C?logo=pytorch&logoColor=white) | `525M` | `8,886` | Rel: `2026-05-12` | ✔️ | `0.72`<br><small>(character: `0.65`, copyright: `0.71`, lore: `0.59`, species: `0.74`)</small> |
+| **[JTP-3 Hydra](https://huggingface.co/RedRocket/Hydra)** | <a id="jtp-3"></a>`jtp-3` | ![PyTorch](https://img.shields.io/badge/-%23EE4C2C?logo=pytorch&logoColor=white) | `501M` | `7,504` | Rel: `2025-10-11` | ✔️ | `0.75`<br><small>(character: `0.71`, copyright: `0.78`, general: `0.74`, lore: `0.64`, meta: `0.76`, species: `0.77`)</small> |
+
 
 ## SmilingWolf WD Taggers
 
-| Model Name | Model ID | Backends | [TLT](#legend) | [Recommended](#legend) |
-| :--- | :--- | :--- | :---: | :--- |
-| **[WD ConvNeXt Tagger v3](https://huggingface.co/SmilingWolf/wd-convnext-tagger-v3)** | <a id="wd-convnext-v3"></a>`wd-convnext-v3` | ![ONNX](https://img.shields.io/badge/-%23005C99?logo=onnx&logoColor=white) ![PyTorch](https://img.shields.io/badge/-%23EE4C2C?logo=pytorch&logoColor=white) | — | `0.27`<br><small>(character: `0.75`)</small> |
-| **[WD Eva02-large Tagger v3](https://huggingface.co/SmilingWolf/wd-eva02-large-tagger-v3)** | <a id="wd-eva02-large-v3"></a>`wd-eva02-large-v3` | ![ONNX](https://img.shields.io/badge/-%23005C99?logo=onnx&logoColor=white) ![PyTorch](https://img.shields.io/badge/-%23EE4C2C?logo=pytorch&logoColor=white) | — | `0.53`<br><small>(character: `0.75`)</small> |
-| **[WD SwinV2 Tagger v3](https://huggingface.co/SmilingWolf/wd-swinv2-tagger-v3)** | <a id="wd-swinv2-v3"></a>`wd-swinv2-v3` | ![ONNX](https://img.shields.io/badge/-%23005C99?logo=onnx&logoColor=white) ![PyTorch](https://img.shields.io/badge/-%23EE4C2C?logo=pytorch&logoColor=white) | — | `0.265`<br><small>(character: `0.75`)</small> |
-| **[WD ViT Tagger v3](https://huggingface.co/SmilingWolf/wd-vit-tagger-v3)** | <a id="wd-vit-v3"></a>`wd-vit-v3` | ![ONNX](https://img.shields.io/badge/-%23005C99?logo=onnx&logoColor=white) ![PyTorch](https://img.shields.io/badge/-%23EE4C2C?logo=pytorch&logoColor=white) | — | `0.26`<br><small>(character: `0.75`)</small> |
+| Model Name | Model ID | Backends | Params | Tags | Dates | [TLT](#legend) | [Recommended](#legend) |
+| :--- | :--- | :--- | :---: | :---: | :--- | :---: | :--- |
+| **[WD ConvNeXt Tagger v3](https://huggingface.co/SmilingWolf/wd-convnext-tagger-v3)** | <a id="wd-convnext-v3"></a>`wd-convnext-v3` | ![ONNX](https://img.shields.io/badge/-%23005C99?logo=onnx&logoColor=white) ![PyTorch](https://img.shields.io/badge/-%23EE4C2C?logo=pytorch&logoColor=white) | `99M` | `10,861` | Cutoff: `2024-02-28`<br><small>Rel: `2024-03-16`</small> | — | `0.27`<br><small>(character: `0.75`)</small> |
+| **[WD Eva02-large Tagger v3](https://huggingface.co/SmilingWolf/wd-eva02-large-tagger-v3)** | <a id="wd-eva02-large-v3"></a>`wd-eva02-large-v3` | ![ONNX](https://img.shields.io/badge/-%23005C99?logo=onnx&logoColor=white) ![PyTorch](https://img.shields.io/badge/-%23EE4C2C?logo=pytorch&logoColor=white) | `315M` | `10,861` | Cutoff: `2024-02-28`<br><small>Rel: `2024-07-28`</small> | — | `0.53`<br><small>(character: `0.75`)</small> |
+| **[WD SwinV2 Tagger v3](https://huggingface.co/SmilingWolf/wd-swinv2-tagger-v3)** | <a id="wd-swinv2-v3"></a>`wd-swinv2-v3` | ![ONNX](https://img.shields.io/badge/-%23005C99?logo=onnx&logoColor=white) ![PyTorch](https://img.shields.io/badge/-%23EE4C2C?logo=pytorch&logoColor=white) | `98M` | `10,861` | Cutoff: `2024-02-28`<br><small>Rel: `2024-03-16`</small> | — | `0.265`<br><small>(character: `0.75`)</small> |
+| **[WD ViT Tagger v3](https://huggingface.co/SmilingWolf/wd-vit-tagger-v3)** | <a id="wd-vit-v3"></a>`wd-vit-v3` | ![ONNX](https://img.shields.io/badge/-%23005C99?logo=onnx&logoColor=white) ![PyTorch](https://img.shields.io/badge/-%23EE4C2C?logo=pytorch&logoColor=white) | `95M` | `10,861` | Cutoff: `2024-02-28`<br><small>Rel: `2024-03-16`</small> | — | `0.26`<br><small>(character: `0.75`)</small> |
+
 
 <details><summary>Experimental/Unsupported</summary>
 

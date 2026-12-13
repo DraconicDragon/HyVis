@@ -13,7 +13,6 @@ HyVis reads files directly from your disk using paths retrieved from Hydrus, so 
 - [Some Key Features](#some-key-features)
   - [Showcase](#showcase)
 - [Installation](#installation)
-- [Updating](#updating)
 - [Usage](#usage)
   - [Desktop Interface (GUI)](#desktop-interface-gui)
   - [HyVis CLI](#hyvis-cli)
@@ -79,28 +78,30 @@ HyVis reads files directly from your disk using paths retrieved from Hydrus, so 
 
 ### 2. Clone the Repository
 
-Open a terminal and enter the following:
+Open a terminal and enter the following (git will create a `HyVis` folder for you):
 
 ```bash
 git clone https://github.com/DraconicDragon/HyVis.git
 cd HyVis
 ```
 
-#### 2.5 Optional: Interactive Installer
+#### 2.5 Optional: Interactive Setup (Installer + Updater)
 
-After `git clone`-ing this repository, you can run the interactive installer to create a `.venv`, install HyVis (incl. GUI), and choose your preferred backend (PyTorch/ONNX):
+After `git clone`-ing this repository, you can run the interactive setup to create a `.venv`, install HyVis (incl. GUI), and choose your preferred backend (PyTorch/ONNX):
 
 *(Prefer manual setup? Continue with steps 3-5 below.)*
 
 - **Linux / macOS(?):**
 
   ```bash
-  chmod +x install_linux.sh
-  ./install_linux.sh
+  chmod +x setup_linux.sh
+  ./setup_linux.sh
   ```
 
 - **Windows:**  
-  Double-click `install_windows.bat` (or run `install_windows.bat` from a terminal).
+  Double-click `setup_windows.bat` (or run `setup_windows.bat` from a terminal).
+
+You can also re-run the setup to update HyVis later on.
 
 ### 3. Create and Activate a Virtual Environment
 
@@ -174,23 +175,6 @@ Otherwise your GPU should support cu128 and you may even increase value to `cu13
 
 ---
 
-## Updating
-
-You can update HyVis by using the commands below *or* use the update\.sh script (Linux / macOS) or update.bat (Windows) in the repository root.  
-The scripts assume the installation steps were followed, so if you are an advanced user and used something like [`uv`](https://docs.astral.sh/uv/) to install HyVis then you should probably not use the update scripts.
-
-```bash
-cd HyVis
-source .venv/bin/activate      # Linux / macOS
-# .venv\Scripts\activate.bat      # Windows CMD
-# .venv\Scripts\Activate.ps1      # Windows PowerShell
-
-git pull
-pip install .
-```
-
----
-
 ## Usage
 
 ### Desktop Interface (GUI)
@@ -200,6 +184,10 @@ While the venv is activated, enter the following:
 
 ```bash
 hyvis-gui
+
+# You can also launch hyvis-gui directly without activating venv:
+./.venv/bin/hyvis-gui           # Linux / macOS
+.\.venv\Scripts\hyvis-gui.exe      # Windows
 ```
 
 Two things you may want to know about:
@@ -218,6 +206,10 @@ hyvis path/to/config.toml
 # Resume an unfinished run 
 # resuming will read the config linked to the unfinished run from the database 
 hyvis --resume
+
+# You can also launch hyvis directly without activating venv:
+./.venv/bin/hyvis           # Linux / macOS
+.\.venv\Scripts\hyvis.exe      # Windows
 ```
 
 ### Configuration
