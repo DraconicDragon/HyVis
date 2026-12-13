@@ -280,3 +280,85 @@ def test_client_binding_meta_roundtrip(tmp_path: Path) -> None:
         # Original binding on disk remains untouched
         loaded = dry_db.get_client_binding()
         assert loaded is not None and loaded.api_url == "http://127.0.0.1:45869"
+
+
+def test_migration_v2_to_v3_and_decode_method_tracking(tmp_path: Path) -> None:
+    """Verify v2 -> v3 adds decode_method/last_error and active upsert clears last_error."""
+    db_file = tmp_path / "v2.db"
+
+    with sqlite3.connect(db_file) as conn:
+        conn.executescript(
+            """
+            CREATE TABLE known_files (
+                file_hash    TEXT PRIMARY KEY,
+                file_path    TEXT,
+                mime         TEXT,
+                num_frames   INTEGER,
+                status       TEXT NOT NULL DEFAULT 'active',
+                last_seen_at TEXT NOT NULL
+            );
+            CREATE TABLE inference_log (
+                file_hash    TEXT NOT NULL,
+                model_id     TEXT NOT NULL,
+                variant_id   TEXT NOT NULL DEFAULT '',
+                vocab_hash   TEXT NOT NULL DEFAULT '',
+                filter_hash  TEXT NOT NULL DEFAULT '',
+                inferred_at  TEXT NOT NULL,
+                PRIMARY KEY (file_hash, model_id)
+            );
+            CREATE TABLE push_queue (
+                file_hash    TEXT PRIMARY KEY,
+                payload_json TEXT NOT NULL,
+                attempts     INTEGER NOT NULL DEFAULT 0,
+                last_error   TEXT,
+                created_at   TEXT NOT NULL
+            );
+            CREATE TABLE active_run (
+                id            INTEGER PRIMARY KEY CHECK (id = 1),
+                config_toml   TEXT NOT NULL,
+                config_path   TEXT,
+                mode          TEXT NOT NULL,
+                force_mode    INTEGER NOT NULL DEFAULT 0,
+                hyvis_version TEXT NOT NULL,
+                started_at    TEXT NOT NULL
+            );
+            CREATE TABLE run_targets (
+                file_hash TEXT PRIMARY KEY,
+                state     TEXT NOT NULL,
+                mime      TEXT
+            );
+            CREATE TABLE run_progress (
+                file_hash           TEXT NOT NULL,
+                model_id            TEXT NOT NULL,
+                staged_payload_json TEXT NOT NULL,
+                PRIMARY KEY (file_hash, model_id)
+            );
+            CREATE TABLE db_meta (
+                key   TEXT PRIMARY KEY,
+                value TEXT NOT NULL
+            );
+            PRAGMA user_version = 2;
+            """
+        )
+        conn.execute("INSERT INTO known_files VALUES ('h1', '/a.png', 'image/png', 1, 'active', '2026-01-01')")
+
+    with Database(db_file) as db:
+        assert db.conn.execute("PRAGMA user_version").fetchone()[0] == LATEST_VERSION
+        cols = {r[1] for r in db.conn.execute("PRAGMA table_info(known_files)").fetchall()}
+        assert {"decode_method", "last_error"}.issubset(cols)
+
+        # Error records last_error; active recovery clears last_error while keeping decode_method
+        db.upsert_file("h1", status="error", last_error="truncated")
+        row_err = db.conn.execute("SELECT status, last_error FROM known_files WHERE file_hash = 'h1'").fetchone()
+        assert row_err == ("error", "truncated")
+
+        db.upsert_file("h1", status="active", decode_method="ffmpeg_fallback")
+        row_ok = db.conn.execute(
+            "SELECT status, decode_method, last_error FROM known_files WHERE file_hash = 'h1'"
+        ).fetchone()
+        assert row_ok == ("active", "ffmpeg_fallback", None)
+
+        # Subsequent path refresh without decode_method preserves existing decode_method
+        db.upsert_file("h1", file_path="/a2.png", status="active")
+        row_keep = db.conn.execute("SELECT file_path, decode_method FROM known_files WHERE file_hash = 'h1'").fetchone()
+        assert row_keep == ("/a2.png", "ffmpeg_fallback")
