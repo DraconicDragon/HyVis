@@ -283,6 +283,24 @@ def _av_frame_to_pil(frame: Any) -> Image.Image:
     return _apply_rotation(img, rot)
 
 
+def decode_image_ffmpeg_fallback(path: str | Path) -> Image.Image:
+    """
+    Decode a single static image via PyAV/FFmpeg when Pillow fails to identify it.
+    Preserves alpha mode (e.g. RGBA) so downstream model preprocessors composite cleanly.
+    """
+    av = _import_av()
+    p = Path(path)
+    with av.open(str(p)) as container:
+        if not container.streams.video:
+            raise ValueError(f"No video/image stream found in '{p}'.")
+        stream = container.streams.video[0]
+        for frame in container.decode(stream):
+            img = frame.to_image()
+            rot = getattr(frame, "rotation", 0)
+            return _apply_rotation(img, rot)
+    raise RuntimeError(f"FFmpeg decoded 0 frames from '{p}'.")
+
+
 # endregion
 
 
