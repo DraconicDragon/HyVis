@@ -110,6 +110,15 @@ class AppDbPage(BaseConfigPage):
         self.infer_only_chk.toggled.connect(lambda _: self.emit_changed())
         app_layout.addRow("", self.infer_only_chk)
 
+        self.ffmpeg_fallback_chk = QCheckBox(container)
+        bind_field_metadata(
+            self.ffmpeg_fallback_chk,
+            hy_fields["ffmpeg_decode_fallback"],
+            field_name="ffmpeg_decode_fallback",
+        )
+        self.ffmpeg_fallback_chk.toggled.connect(lambda _: self.emit_changed())
+        app_layout.addRow("", self.ffmpeg_fallback_chk)
+
         self.max_log_files_spin = QSpinBox(container)
         self.max_log_files_spin.valueChanged.connect(lambda _: self.emit_changed())
         add_form_row(app_layout, hy_fields, "max_log_files", self.max_log_files_spin)
@@ -146,6 +155,7 @@ class AppDbPage(BaseConfigPage):
 
             set_combo_value(self.log_level_combo, cfg.hyvis.log_level)
             self.infer_only_chk.setChecked(cfg.hyvis.infer_only)
+            self.ffmpeg_fallback_chk.setChecked(cfg.hyvis.ffmpeg_decode_fallback)
             self.max_log_files_spin.setValue(cfg.hyvis.max_log_files)
             self.log_dir_picker.setText(cfg.hyvis.log_dir)
 
@@ -159,5 +169,6 @@ class AppDbPage(BaseConfigPage):
         hy_dict: dict[str, Any] = data.setdefault("hyvis", {})
         hy_dict["log_level"] = str(self.log_level_combo.currentData() or self.log_level_combo.currentText())
         hy_dict["infer_only"] = self.infer_only_chk.isChecked()
+        hy_dict["ffmpeg_decode_fallback"] = self.ffmpeg_fallback_chk.isChecked()
         hy_dict["max_log_files"] = self.max_log_files_spin.value()
         hy_dict["log_dir"] = self.log_dir_picker.text().strip() or "logs"
