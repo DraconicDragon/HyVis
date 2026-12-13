@@ -37,6 +37,11 @@ _KNOWN_INTRA_ONLY_CODECS: frozenset[str] = frozenset(
     {"mjpeg", "prores", "dnxhd", "ffv1", "utvideo", "huffyuv", "hap", "rawvideo", "png", "qtrle", "cfhd", "magicyuv"}
 )
 
+#: For FFmpeg fallback decoding
+_ALPHA_PIXEL_FORMATS: frozenset[str] = frozenset(
+    {"rgba", "bgra", "argb", "abgr", "rgba64be", "rgba64le", "pal8", "ya8", "ya16be", "ya16le"}
+)
+
 
 @dataclass(frozen=True, slots=True)
 class MediaProbe:
@@ -295,7 +300,11 @@ def decode_image_ffmpeg_fallback(path: str | Path) -> Image.Image:
             raise ValueError(f"No video/image stream found in '{p}'.")
         stream = container.streams.video[0]
         for frame in container.decode(stream):
-            img = frame.to_image()
+            fmt_name = str(getattr(getattr(frame, "format", None), "name", "") or "").lower()
+            if fmt_name in _ALPHA_PIXEL_FORMATS or fmt_name.startswith("yuva"):
+                img = Image.fromarray(frame.to_ndarray(format="rgba"), mode="RGBA")
+            else:
+                img = frame.to_image()
             rot = getattr(frame, "rotation", 0)
             return _apply_rotation(img, rot)
     raise RuntimeError(f"FFmpeg decoded 0 frames from '{p}'.")
