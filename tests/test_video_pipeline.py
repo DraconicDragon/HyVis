@@ -104,6 +104,7 @@ class _FakeSession:
         *,
         refs: Any = None,
         batch_size: int = 1,
+        **_kwargs: Any,
     ) -> AsyncIterator[InferenceResult]:
         norm = normalize_input_format(images, refs=refs)
         for start_idx, batch_vals, batch_refs in iter_raw_chunks(norm, batch_size=batch_size):
