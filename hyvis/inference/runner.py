@@ -549,9 +549,7 @@ async def infer_files(
                     with fallback_lock:
                         if not warned_missing_av:
                             warned_missing_av = True
-                            logger.warning(
-                                "FFmpeg image decode fallback is enabled, but PyAV ('av') is not installed."
-                            )
+                            logger.warning("FFmpeg image decode fallback is enabled, but PyAV ('av') is not installed.")
                     raise orig_exc
 
                 with fallback_lock:
@@ -742,6 +740,7 @@ async def infer_files(
                 decode_errors: queue.SimpleQueue[tuple[FileInfo, Exception]] = queue.SimpleQueue()
                 failed_decode_hashes: set[str] = set()
                 dedup_skipped_by_hash: dict[str, int] = {}
+                decode_kind_by_hash: dict[str, str] = {}
 
                 def _multiframe_image_stream() -> Iterator[Any]:
                     for fi in multiframe_files:
@@ -752,6 +751,7 @@ async def infer_files(
                             probe = probe_media(fi.local_path)
                             if probe.total_frames is not None:
                                 fi.num_frames = probe.total_frames
+                            decode_kind_by_hash[fi.file_hash] = "pyav" if probe.kind == "video" else "pillow"
                             f_plan = build_video_plan(
                                 probe,
                                 config=plan_cfg,
@@ -831,7 +831,8 @@ async def infer_files(
                             )
 
                         merged = agg.finalize()
-                        tag_count = _commit_inferred_result(fi, merged)
+                        dec_method = decode_kind_by_hash.pop(fh, None)
+                        tag_count = _commit_inferred_result(fi, merged, decode_method=dec_method)
                         if frame_cache is not None and (
                             last_active_model_for_file is None
                             or last_active_model_for_file.get(fh) == model_cfg.model_id
@@ -888,9 +889,26 @@ async def infer_files(
                             _multiframe_image_stream(),
                             refs=_multiframe_ref_stream(),
                             batch_size=model_cfg.batch_size,
+                            on_item_error="record",
                         )
                     ) as multiframe_stream:
                         async for chunk in multiframe_stream:
+                            for err in chunk.errors:
+                                err_fh = err.input_ref[0] if isinstance(err.input_ref, tuple) else str(err.input_ref)
+                                if err_fh not in failed_decode_hashes and err_fh in file_info_map:
+                                    failed_decode_hashes.add(err_fh)
+                                    cause: BaseException = (
+                                        err.exception.__cause__
+                                        if err.exception is not None and err.exception.__cause__ is not None
+                                        else (err.exception or RuntimeError(err.message))
+                                    )
+                                    decode_errors.put(
+                                        (
+                                            file_info_map[err_fh],
+                                            cause if isinstance(cause, Exception) else RuntimeError(str(cause)),
+                                        )
+                                    )
+
                             _drain_decode_errors()
 
                             for item in chunk:
@@ -1018,8 +1036,8 @@ def _handle_infer_error(
 
     if is_truncated_or_corrupt:
         logger.error(
-            "Truncated/corrupt image skipped for %s (%s): %s — "
-            "the file may be visually broken on disk; if it opens and looks intact, please report this as a bug.",
+            "Truncated/corrupt media skipped for %s (%s): %s — "
+            "the file may be visually broken on disk; if it opens/plays intact, please report this as a bug.",
             file_hash,
             fi.local_path or "no path",
             msg,
