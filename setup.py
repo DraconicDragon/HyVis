@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Interactive cross-platform installer for HyVis.
+Interactive cross-platform installer and updater for HyVis.
 Uses Python standard library only (compatible with Python 3.11+).
 """
 
@@ -8,8 +8,10 @@ from __future__ import annotations
 
 import argparse
 import dataclasses
+import hashlib
 import importlib.metadata
 import importlib.util
+import json
 import os
 import platform
 import re
@@ -92,6 +94,149 @@ def _ok(msg: str) -> None:
 
 
 # endregion ANSI Terminal Helpers
+
+
+# region Preflight & Installed Environment Inspection
+
+
+def _run_preflight_checks() -> tuple[bool, bool, bool]:
+    """
+    Verify repository integrity and required tooling before showing interactive menus.
+    Returns (ok, has_pip, has_uv).
+    """
+    if sys.version_info < (3, 11):  # noqa: UP036
+        _err(
+            f"Python 3.11+ is required (found {sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}). "
+            "Python 3.12 - 3.14 is recommended."
+        )
+        return False, False, False
+
+    pyproject_path = ROOT_DIR / "pyproject.toml"
+    if not pyproject_path.is_file():
+        _err(f"Missing 'pyproject.toml' in {ROOT_DIR}. Run this setup script from the HyVis repository root.")
+        return False, False, False
+
+    required_files = (
+        ROOT_DIR / "hyvis" / "__init__.py",
+        ROOT_DIR / "hyvis" / "main.py",
+        ROOT_DIR / "hyvis" / "gui" / "app.py",
+    )
+    missing = [str(p.relative_to(ROOT_DIR)) for p in required_files if not p.is_file()]
+    if missing:
+        nested = ROOT_DIR / "HyVis-main" / "hyvis" / "__init__.py"
+        if nested.is_file():
+            _err(
+                f"HyVis package files appear to be nested inside '{ROOT_DIR / 'HyVis-main'}'. "
+                "Move the contents up or run setup from inside 'HyVis-main'."
+            )
+        else:
+            _err(
+                f"Incomplete HyVis directory in {ROOT_DIR} (missing: {', '.join(missing)}). "
+                "Make sure you downloaded/cloned the complete repository, not just the setup scripts."
+            )
+        return False, False, False
+
+    needs_git = False
+    try:
+        pyproject_data = tomllib.loads(pyproject_path.read_text(encoding="utf-8"))
+        deps = pyproject_data.get("project", {}).get("dependencies", [])
+        needs_git = any("git+" in str(dep) for dep in deps)
+    except Exception as exc:
+        _warn(f"Could not parse pyproject.toml during preflight ({exc}); assuming git may be required.")
+        needs_git = True
+
+    if needs_git and shutil.which("git") is None:
+        _err("'git' is required to install HyVis dependencies, but was not found on PATH.")
+        if sys.platform == "win32":
+            print("  Install Git for Windows: https://git-scm.com/downloads/win")
+        else:
+            print(
+                "  Install git first (e.g., 'sudo apt install git', 'sudo pacman -S git', or 'sudo dnf install git')."
+            )
+        return False, False, False
+
+    has_pip = importlib.util.find_spec("pip") is not None
+    has_uv = shutil.which("uv") is not None
+    if not has_pip and not has_uv:
+        _err("Neither 'pip' (in .venv) nor 'uv' (on PATH) is available.")
+        return False, False, False
+
+    return True, has_pip, has_uv
+
+
+def _installed_pkg_version(name: str) -> str | None:
+    try:
+        return importlib.metadata.version(name)
+    except importlib.metadata.PackageNotFoundError:
+        return None
+
+
+def _is_hyvis_editable() -> bool:
+    try:
+        dist = importlib.metadata.distribution("hyvis")
+        raw = dist.read_text("direct_url.json")
+        if raw:
+            data = json.loads(raw)
+            return bool(data.get("dir_info", {}).get("editable", False))
+    except Exception:
+        pass
+    return False
+
+
+def _installed_onnx_summary() -> tuple[str, str] | None:
+    for pkg in ("onnxruntime-gpu", "onnxruntime-directml", "onnxruntime"):
+        ver = _installed_pkg_version(pkg)
+        if ver is not None:
+            return pkg, ver
+    return None
+
+
+def _installed_torch_tag() -> tuple[str, str] | None:
+    """Return (full_version, local_tag) if torch is installed in current venv, else None."""
+    ver = _installed_pkg_version("torch")
+    if ver is None:
+        return None
+    local_tag = ver.split("+", 1)[1].lower() if "+" in ver else ""
+    return ver, local_tag
+
+
+def _file_sha256(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def _git_pull_with_reload(
+    *,
+    dry_run: bool,
+    action: str,
+    editable: bool,
+) -> None:
+    """Pull latest commits if .git is present; re-exec setup.py if setup.py itself changed."""
+    if not (ROOT_DIR / ".git").exists():
+        _warn("No .git directory found (likely downloaded as a ZIP) — skipping git pull.")
+        _warn("To enable automatic updates, clone with: git clone https://github.com/DraconicDragon/HyVis.git")
+        return
+
+    if shutil.which("git") is None:
+        _warn("'git' not found on PATH — skipping git pull.")
+        return
+
+    print(f"\n{_c('[Update] Pulling latest changes from Git...', BOLD)}")
+    self_path = Path(__file__).resolve()
+    before_hash = _file_sha256(self_path) if self_path.is_file() else ""
+
+    _run_cmd(["git", "pull"], dry_run=dry_run)
+
+    if not dry_run and self_path.is_file():
+        after_hash = _file_sha256(self_path)
+        if before_hash and after_hash != before_hash:
+            print(_c("  setup.py was updated; restarting with the new script...", CYAN))
+            reexec_args = [sys.executable, str(self_path), "--skip-pull", "--action", action]
+            if editable:
+                reexec_args.append("--editable")
+            os.execv(sys.executable, reexec_args)
+
+
+# endregion Preflight & Installed Environment Inspection
 
 
 # region Hardware Detection
@@ -401,16 +546,6 @@ def _install_hyvis_core(pkg_mgr: str, py_exe: str, *, editable: bool, dry_run: b
         _run_cmd([py_exe, "-m", "pip", "install", *target], dry_run=dry_run)
 
 
-def _installed_torch_tag() -> tuple[str, str] | None:
-    """Return (full_version, local_tag) if torch is installed in current venv, else None."""
-    try:
-        ver = importlib.metadata.version("torch")
-    except importlib.metadata.PackageNotFoundError:
-        return None
-    local_tag = ver.split("+", 1)[1].lower() if "+" in ver else ""
-    return ver, local_tag
-
-
 def _uninstall_torch(pkg_mgr: str, py_exe: str, *, dry_run: bool) -> None:
     if pkg_mgr == "uv":
         _run_cmd(["uv", "pip", "uninstall", "--python", py_exe, "torch"], dry_run=dry_run)
@@ -640,10 +775,13 @@ def _prompt_torch_option(hw: HardwareInfo, pkg_mgr: str) -> TorchOption:
         if not _ask_yes_no("Proceed with AMD ROCm (untested) anyway?", default=False):
             return _prompt_torch_option(hw, pkg_mgr)
         while True:
-            tag = input(
-                "Enter PyTorch ROCm wheel tag matching your system (e.g. rocm10.0, rocm7.14) "
-                "[default: rocm10.0]: "
-            ).strip().lower()
+            tag = (
+                input(
+                    "Enter PyTorch ROCm wheel tag matching your system (e.g. rocm10.0, rocm7.14) [default: rocm10.0]: "
+                )
+                .strip()
+                .lower()
+            )
             tag = tag or "rocm10.0"
             if re.fullmatch(r"rocm\d+(?:\.\d+)?", tag):
                 return dataclasses.replace(chosen, label=f"AMD ROCm ({tag})", backend_tag=tag)
@@ -699,9 +837,7 @@ def _prompt_onnx_option(hw: HardwareInfo) -> str:
     if warn_msg:
         print()
         _warn(warn_msg)
-        if pkg == ONNX_DML_SPEC and not _ask_yes_no(
-            "Proceed with DirectML (untested) anyway?", default=False
-        ):
+        if pkg == ONNX_DML_SPEC and not _ask_yes_no("Proceed with DirectML (untested) anyway?", default=False):
             return _prompt_onnx_option(hw)
     return pkg
 
@@ -720,77 +856,30 @@ def _read_hyvis_version() -> str:
     return "unknown"
 
 
-def _run_preflight_checks() -> tuple[bool, bool, bool]:
-    """
-    Verify repository integrity and required tooling before showing interactive menus.
-    Returns (ok, has_pip, has_uv).
-    """
-    if sys.version_info < (3, 11):  # noqa: UP036
-        _err(
-            f"Python 3.11+ is required (found {sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}). "
-            "Python 3.12 - 3.14 is recommended."
-        )
-        return False, False, False
-
-    pyproject_path = ROOT_DIR / "pyproject.toml"
-    if not pyproject_path.is_file():
-        _err(f"Missing 'pyproject.toml' in {ROOT_DIR}. Did you download HyVis correctly (e.g.: using git clone)?")
-        return False, False, False
-
-    required_files = (
-        ROOT_DIR / "hyvis" / "__init__.py",
-        ROOT_DIR / "hyvis" / "main.py",
-        ROOT_DIR / "hyvis" / "gui" / "app.py",
-    )
-    missing = [str(p.relative_to(ROOT_DIR)) for p in required_files if not p.is_file()]
-    if missing:
-        nested = ROOT_DIR / "HyVis-main" / "hyvis" / "__init__.py"
-        if nested.is_file():
-            _err(
-                f"HyVis package files appear to be nested inside '{ROOT_DIR / 'HyVis-main'}'. "
-                "Move the contents up or run the installer from inside 'HyVis-main'."
-            )
-        else:
-            _err(
-                f"Incomplete HyVis directory in {ROOT_DIR} (missing: {', '.join(missing)}). "
-                "Make sure you downloaded/cloned the complete repository, not just the installer scripts."
-            )
-        return False, False, False
-
-    needs_git = False
-    try:
-        pyproject_data = tomllib.loads(pyproject_path.read_text(encoding="utf-8"))
-        deps = pyproject_data.get("project", {}).get("dependencies", [])
-        needs_git = any("git+" in str(dep) for dep in deps)
-    except Exception as exc:
-        _warn(f"Could not parse pyproject.toml during preflight ({exc}); assuming git may be required.")
-        needs_git = True
-
-    if needs_git and shutil.which("git") is None:
-        _err("'git' is required to install HyVis dependencies, but was not found on PATH.")
-        if sys.platform == "win32":
-            print("  Install Git for Windows: https://git-scm.com/downloads/win")
-        else:
-            print("  Install git first (e.g., 'sudo apt install git', 'sudo pacman -S git', or 'sudo dnf install git').")
-        return False, False, False
-
-    has_pip = importlib.util.find_spec("pip") is not None
-    has_uv = shutil.which("uv") is not None
-    if not has_pip and not has_uv:
-        _err("Neither 'pip' (in .venv) nor 'uv' (on PATH) is available.")
-        return False, False, False
-
-    return True, has_pip, has_uv
+def _print_completion_footer(*, is_update: bool) -> None:
+    _banner("Update Complete!" if is_update else "Installation Complete!")
+    if sys.platform == "win32":
+        print("  Activate venv : .venv\\Scripts\\activate.bat")
+        re_run = "setup_windows.bat"
+    else:
+        print("  Activate venv : source .venv/bin/activate")
+        re_run = "./setup_linux.sh"
+    print("  Launch GUI    : hyvis-gui")
+    print("  Launch CLI    : hyvis path/to/config.toml")
+    print(_c(f"\n  Tip: Re-run {re_run} (or setup.py) anytime to update HyVis or change backends.", DIM))
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Interactive installer for HyVis.")
+    parser = argparse.ArgumentParser(description="Interactive installer and updater for HyVis.")
     parser.add_argument("--editable", "-e", action="store_true", help="Install HyVis in editable mode (-e .)")
     parser.add_argument("--dry-run", action="store_true", help="Detect hardware and print commands without installing.")
+    parser.add_argument("--update", action="store_true", help="Run Quick Update directly without showing the menu.")
+    parser.add_argument("--skip-pull", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--action", choices=("quick", "reconfigure"), default=None, help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
 
-    version = _read_hyvis_version()
-    _banner(f"HyVis Interactive Installer (v{version})")
+    repo_version = _read_hyvis_version()
+    _banner(f"HyVis Setup & Updater (repo v{repo_version})")
 
     if args.dry_run:
         _warn("DRY-RUN mode enabled: no packages will be downloaded or modified.")
@@ -817,7 +906,79 @@ def main(argv: list[str] | None = None) -> int:
             "may not have prebuilt wheels yet; Python 3.12–3.14 is recommended."
         )
 
-    # 1. Package manager selection (pip default; offer uv if present)
+    installed_hyvis = _installed_pkg_version("hyvis")
+    installed_torch = _installed_torch_tag()
+    installed_onnx = _installed_onnx_summary()
+    was_editable = _is_hyvis_editable() if installed_hyvis is not None else False
+    effective_editable = args.editable or was_editable
+
+    # 1. Existing installation menu (unless --update or post-reload --action was passed)
+    action = args.action
+    if action is None and args.update:
+        action = "quick"
+
+    if installed_hyvis is not None and action is None:
+        print(f"\n{_c(f'Detected existing HyVis installation (v{installed_hyvis}):', BOLD)}")
+        print(f"  - Install mode : {'editable (-e .)' if was_editable else 'standard'}")
+        print(f"  - PyTorch      : {installed_torch[0] if installed_torch else 'not installed'}")
+        print(f"  - ONNX Runtime : {f'{installed_onnx[0]} {installed_onnx[1]}' if installed_onnx else 'not installed'}")
+
+        print(f"\n{_c('Choose an action:', BOLD)}")
+        print(f"  [1] Quick Update {_c('(git pull + update HyVis, keep current backends)', GREEN)}")
+        print("  [2] Reconfigure / Change Backends (git pull + backend setup wizard)")
+        print("  [3] Exit")
+
+        choice = _ask_choice("Action", {"1", "2", "3"}, default="1")
+        if choice == "3":
+            print("No changes made.")
+            return 0
+        action = "quick" if choice == "1" else "reconfigure"
+
+    py_exe = sys.executable
+
+    # 2. Quick Update path
+    if action == "quick":
+        try:
+            if not args.skip_pull:
+                _git_pull_with_reload(dry_run=args.dry_run, action="quick", editable=effective_editable)
+
+            pkg_mgr = "uv" if has_uv else "pip"
+            _install_hyvis_core(pkg_mgr, py_exe, editable=effective_editable, dry_run=args.dry_run)
+        except KeyboardInterrupt:
+            print()
+            _warn("Update interrupted by user.")
+            return 130
+        except Exception as exc:
+            print()
+            _err(str(exc))
+            return 1
+
+        if not args.dry_run:
+            expect_cuda = installed_torch is not None and installed_torch[1].startswith("cu")
+            _verify_installation(
+                py_exe,
+                check_torch=(installed_torch is not None),
+                expect_cuda=expect_cuda,
+                check_onnx=(installed_onnx is not None),
+            )
+
+        _print_completion_footer(is_update=True)
+        return 0
+
+    # 3. Full Install or Reconfigure Backends path
+    if action == "reconfigure" and not args.skip_pull:
+        try:
+            _git_pull_with_reload(dry_run=args.dry_run, action="reconfigure", editable=effective_editable)
+        except KeyboardInterrupt:
+            print()
+            _warn("Update interrupted by user.")
+            return 130
+        except Exception as exc:
+            print()
+            _err(str(exc))
+            return 1
+
+    # Package manager selection (pip default; offer uv if present)
     if not has_pip and has_uv:
         _warn("pip is not installed in this .venv; using uv automatically.")
         pkg_mgr = "uv"
@@ -830,7 +991,7 @@ def main(argv: list[str] | None = None) -> int:
         pkg_mgr = "pip"
         print(f"\n  Package manager: {_c('pip', BOLD)} (uv not found on PATH)")
 
-    # 2. Hardware detection
+    # Hardware detection
     print(f"\n{_c('Probing GPU & drivers...', DIM)}")
     hw = _probe_hardware()
     if hw.nvidia_gpus:
@@ -854,7 +1015,7 @@ def main(argv: list[str] | None = None) -> int:
         for note in notes:
             print(f"  {_c('Note:', BOLD, CYAN)} {note}")
 
-    # 3. High-level backend choice
+    # High-level backend choice
     print(f"\n{_c('Choose inference backend to install:', BOLD)}")
     print(f"  [1] PyTorch      {_c('(Recommended - highest model compatibility)', GREEN)}")
     print("  [2] ONNX Runtime")
@@ -871,27 +1032,26 @@ def main(argv: list[str] | None = None) -> int:
     if mode in ("2", "3"):
         onnx_pkg = _prompt_onnx_option(hw)
 
-    # 4. Summary & confirmation
-    print(f"\n{_c('Installation Summary:', BOLD)}")
+    # Summary & confirmation
+    print(f"\n{_c('Setup Summary:', BOLD)}")
     print(f"  - Package manager : {pkg_mgr}")
-    print(f"  - HyVis core/GUI  : {'editable (-e .)' if args.editable else 'standard (.)'}")
+    print(f"  - HyVis core/GUI  : {'editable (-e .)' if effective_editable else 'standard (.)'}")
     print(f"  - PyTorch         : {torch_opt.label if torch_opt else 'skipped'}")
     print(f"  - ONNX Runtime    : {onnx_pkg or 'skipped'}")
 
-    if not _ask_yes_no("\nProceed with installation?", default=True):
-        print("Installation cancelled.")
+    if not _ask_yes_no("\nProceed?", default=True):
+        print("Cancelled.")
         return 0
 
-    py_exe = sys.executable
     try:
-        _install_hyvis_core(pkg_mgr, py_exe, editable=args.editable, dry_run=args.dry_run)
+        _install_hyvis_core(pkg_mgr, py_exe, editable=effective_editable, dry_run=args.dry_run)
         if torch_opt is not None:
             _install_torch_backend(pkg_mgr, py_exe, torch_opt, dry_run=args.dry_run)
         if onnx_pkg is not None:
             _install_onnx_backend(pkg_mgr, py_exe, onnx_pkg, dry_run=args.dry_run)
     except KeyboardInterrupt:
         print()
-        _warn("Installation interrupted by user. Cached wheels are preserved; re-run this script to resume safely.")
+        _warn("Setup interrupted by user. Cached wheels are preserved; re-run this script to resume safely.")
         return 130
     except Exception as exc:
         print()
@@ -908,13 +1068,7 @@ def main(argv: list[str] | None = None) -> int:
             check_onnx=(onnx_pkg is not None),
         )
 
-    _banner("Installation Complete!")
-    if sys.platform == "win32":
-        print("  Activate venv : .venv\\Scripts\\activate.bat")
-    else:
-        print("  Activate venv : source .venv/bin/activate")
-    print("  Launch GUI    : hyvis-gui")
-    print("  Launch CLI    : hyvis path/to/config.toml")
+    _print_completion_footer(is_update=(installed_hyvis is not None))
     return 0
 
 

@@ -4,7 +4,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$SCRIPT_DIR"
 
-echo "=== HyVis Linux / macOS Installer ==="
+echo "=== HyVis Linux / macOS Setup (macOS is not tested at all!) ==="
 
 # 1. Check git (required for vibe git dependency in pyproject.toml)
 if ! command -v git >/dev/null 2>&1; then
@@ -44,7 +44,7 @@ PY_VER="$("$PY_BIN" -c 'import sys; print(f"{sys.version_info.major}.{sys.versio
 echo "Found Python $PY_VER at $PY_BIN"
 
 if "$PY_BIN" -c "import sys; sys.exit(0 if sys.version_info < (3, 12) else 1)" >/dev/null 2>&1; then
-    echo "INFO: Python 3.12+ is recommended (Python 3.11 support may be dropped soon... at some point)."
+    echo "INFO: Python 3.12+ is recommended (Python 3.11 support may be dropped soon)."
     read -r -p "Continue with Python $PY_VER anyway? [y/N]: " ans
     if [[ ! "$ans" =~ ^[Yy]$ ]]; then
         echo "Aborted. Please install Python 3.12+ and re-run."
@@ -71,5 +71,5 @@ if ! "$VENV_PY" -m pip --version >/dev/null 2>&1 && ! command -v uv >/dev/null 2
     exit 1
 fi
 
-# 4. Run interactive Python installer inside .venv
-exec "$VENV_PY" "$SCRIPT_DIR/install.py" "$@"
+# 4. Run interactive Python setup inside .venv
+exec "$VENV_PY" "$SCRIPT_DIR/setup.py" "$@"

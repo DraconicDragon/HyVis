@@ -3,7 +3,7 @@ setlocal
 set "ROOT=%~dp0"
 cd /d "%ROOT%"
 
-echo === HyVis Windows Installer ===
+echo === HyVis Windows Setup ===
 
 rem 1. Check git (required for vibe git dependency in pyproject.toml)
 where git >nul 2>&1
@@ -62,8 +62,8 @@ if not exist "%VENV_PY%" (
     )
 )
 
-rem 4. Run interactive Python installer inside .venv
-"%VENV_PY%" "%ROOT%install.py" %*
+rem 4. Run interactive Python setup inside .venv
+"%VENV_PY%" "%ROOT%setup.py" %*
 set "EXIT_CODE=%errorlevel%"
 
 echo.
