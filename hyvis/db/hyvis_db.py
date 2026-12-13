@@ -97,7 +97,7 @@ class ClientBindingInspection:
 # region Schema Definition
 
 _SCHEMA_SQL = """
--- 1. Tracked Files: Stores physical paths, frame counts, and health status
+-- 1. Tracked Files: Stores physical paths, frame counts, decode tracking, and health status
 CREATE TABLE IF NOT EXISTS known_files (
     file_hash       TEXT PRIMARY KEY,
     file_path       TEXT,
@@ -105,6 +105,8 @@ CREATE TABLE IF NOT EXISTS known_files (
     num_frames      INTEGER,
     status          TEXT NOT NULL DEFAULT 'active'
                     CHECK (status IN ('active', 'missing_on_disk', 'deleted_from_hydrus', 'error')),
+    decode_method   TEXT,
+    last_error      TEXT,
     last_seen_at    TEXT NOT NULL
 );
 
@@ -275,31 +277,60 @@ class Database:
         mime: str | None = None,
         num_frames: int | None = None,
         status: FileStatus | str = FileStatus.ACTIVE,
+        decode_method: str | None = None,
+        last_error: str | None = None,
     ) -> None:
         """Record or update known file metadata."""
         status_val = status.value if isinstance(status, FileStatus) else str(status)
+        effective_error = (
+            None if status_val == FileStatus.ACTIVE.value else (str(last_error)[:500] if last_error else None)
+        )
         self.conn.execute(
             """
-            INSERT INTO known_files (file_hash, file_path, mime, num_frames, status, last_seen_at)
-            VALUES (?, ?, ?, ?, ?, ?)
+            INSERT INTO known_files (
+                file_hash, file_path, mime, num_frames, status, decode_method, last_error, last_seen_at
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(file_hash) DO UPDATE SET
-                file_path    = COALESCE(excluded.file_path, known_files.file_path),
-                mime         = COALESCE(excluded.mime, known_files.mime),
-                num_frames   = COALESCE(excluded.num_frames, known_files.num_frames),
-                status       = excluded.status,
-                last_seen_at = excluded.last_seen_at
+                file_path     = COALESCE(excluded.file_path, known_files.file_path),
+                mime          = COALESCE(excluded.mime, known_files.mime),
+                num_frames    = COALESCE(excluded.num_frames, known_files.num_frames),
+                status        = excluded.status,
+                decode_method = COALESCE(excluded.decode_method, known_files.decode_method),
+                last_error    = CASE
+                                    WHEN excluded.status = 'active' THEN NULL
+                                    ELSE COALESCE(excluded.last_error, known_files.last_error)
+                                END,
+                last_seen_at  = excluded.last_seen_at
             """,
-            (file_hash, file_path, mime, num_frames, status_val, _now_iso()),
+            (file_hash, file_path, mime, num_frames, status_val, decode_method, effective_error, _now_iso()),
         )
         self.batch_tick()
 
-    def mark_file_status(self, file_hash: str, status: FileStatus | str) -> None:
+    def mark_file_status(
+        self,
+        file_hash: str,
+        status: FileStatus | str,
+        *,
+        last_error: str | None = None,
+    ) -> None:
         """Update file status (e.g. 'missing_on_disk' or 'deleted_from_hydrus')."""
         status_val = status.value if isinstance(status, FileStatus) else str(status)
-        self.conn.execute(
-            "UPDATE known_files SET status = ? WHERE file_hash = ?",
-            (status_val, file_hash),
-        )
+        if status_val == FileStatus.ACTIVE.value:
+            self.conn.execute(
+                "UPDATE known_files SET status = ?, last_error = NULL WHERE file_hash = ?",
+                (status_val, file_hash),
+            )
+        elif last_error is not None:
+            self.conn.execute(
+                "UPDATE known_files SET status = ?, last_error = ? WHERE file_hash = ?",
+                (status_val, str(last_error)[:500], file_hash),
+            )
+        else:
+            self.conn.execute(
+                "UPDATE known_files SET status = ? WHERE file_hash = ?",
+                (status_val, file_hash),
+            )
         self.batch_tick(batch_size=10)
 
     def bulk_get_known_paths(self, file_hashes: Sequence[str]) -> dict[str, str]:

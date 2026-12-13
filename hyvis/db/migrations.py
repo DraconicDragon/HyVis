@@ -202,14 +202,36 @@ def _migrate_to_v2(conn: sqlite3.Connection) -> None:
 
 # endregion
 
+# region To v3
+
+
+def _migrate_to_v3(conn: sqlite3.Connection) -> None:
+    """
+    Migration v2 -> v3:
+      - Adds nullable 'decode_method' and 'last_error' columns to 'known_files'.
+    """
+    known_cols = {row[1] for row in conn.execute("PRAGMA table_info(known_files)").fetchall()}
+    if not known_cols:
+        return
+    if "decode_method" not in known_cols:
+        logger.info("Adding 'decode_method' column to known_files table...")
+        conn.execute("ALTER TABLE known_files ADD COLUMN decode_method TEXT")
+    if "last_error" not in known_cols:
+        logger.info("Adding 'last_error' column to known_files table...")
+        conn.execute("ALTER TABLE known_files ADD COLUMN last_error TEXT")
+
+
+# endregion
+
 
 # region Migration Runner
 
-LATEST_VERSION = 2
+LATEST_VERSION = 3
 
 MIGRATIONS: dict[int, MigrationFn] = {
     1: _migrate_to_v1,
     2: _migrate_to_v2,
+    3: _migrate_to_v3,
 }
 
 
