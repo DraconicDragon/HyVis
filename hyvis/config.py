@@ -814,20 +814,6 @@ class HyvisConfig(StrictBaseModel):
         title="Log Level",
         description="Logging verbosity written to the session log file.",
     )
-    infer_only: bool = Field(
-        default=False,
-        title="Inference Only Mode",
-        description="Run model inference only; do not push results to Hydrus.",
-    )
-    ffmpeg_decode_fallback: bool = Field(
-        default=True,
-        title="FFmpeg Image Decode Fallback",
-        description=(
-            "When enabled, uses PyAV/FFmpeg as a fallback decoder if Pillow cannot identify a static image "
-            "(PIL.UnidentifiedImageError - e.g. broken metadata chunk CRCs or mislabeled formats).\n"
-            "Truncated or corrupt pixel streams (OSError) are still skipped as errors rather than falling back."
-        ),
-    )
     max_log_files: int = Field(
         default=20,
         ge=1,
@@ -844,6 +830,20 @@ class HyvisConfig(StrictBaseModel):
         description="Directory path where session run logs are stored. Relative paths resolve against the working directory.",
         json_schema_extra=field_meta(picker="directory"),
         examples=["logs"],
+    )
+    infer_only: bool = Field(
+        default=False,
+        title="Inference Only Mode",
+        description="Run model inference only; do not push results to Hydrus.",
+    )
+    ffmpeg_decode_fallback: bool = Field(
+        default=True,
+        title="FFmpeg Image Decode Fallback",
+        description=(
+            "When enabled, uses PyAV/FFmpeg as a fallback decoder if Pillow cannot identify a static image "
+            "(PIL.UnidentifiedImageError - e.g. broken metadata chunk CRCs or mislabeled formats).\n"
+            "Truncated or corrupt pixel streams (OSError) are still skipped as errors rather than falling back."
+        ),
     )
 
     @field_validator("log_level", mode="before")

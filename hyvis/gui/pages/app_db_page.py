@@ -105,6 +105,18 @@ class AppDbPage(BaseConfigPage):
         self.log_level_combo.currentIndexChanged.connect(lambda _: self.emit_changed())
         add_form_row(app_layout, hy_fields, "log_level", self.log_level_combo)
 
+        self.max_log_files_spin = QSpinBox(container)
+        self.max_log_files_spin.valueChanged.connect(lambda _: self.emit_changed())
+        add_form_row(app_layout, hy_fields, "max_log_files", self.max_log_files_spin)
+
+        self.log_dir_picker = PathPickerWidget(
+            mode="directory",
+            dialog_title="Select Log Directory",
+            parent=container,
+        )
+        self.log_dir_picker.textChanged.connect(lambda _: self.emit_changed())
+        add_form_row(app_layout, hy_fields, "log_dir", self.log_dir_picker)
+
         self.infer_only_chk = QCheckBox(container)
         bind_field_metadata(self.infer_only_chk, hy_fields["infer_only"], field_name="infer_only")
         self.infer_only_chk.toggled.connect(lambda _: self.emit_changed())
@@ -118,18 +130,6 @@ class AppDbPage(BaseConfigPage):
         )
         self.ffmpeg_fallback_chk.toggled.connect(lambda _: self.emit_changed())
         app_layout.addRow("", self.ffmpeg_fallback_chk)
-
-        self.max_log_files_spin = QSpinBox(container)
-        self.max_log_files_spin.valueChanged.connect(lambda _: self.emit_changed())
-        add_form_row(app_layout, hy_fields, "max_log_files", self.max_log_files_spin)
-
-        self.log_dir_picker = PathPickerWidget(
-            mode="directory",
-            dialog_title="Select Log Directory",
-            parent=container,
-        )
-        self.log_dir_picker.textChanged.connect(lambda _: self.emit_changed())
-        add_form_row(app_layout, hy_fields, "log_dir", self.log_dir_picker)
 
         self.app_card.setContentLayout(app_layout)
         layout.addWidget(self.app_card)
