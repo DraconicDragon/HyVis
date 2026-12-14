@@ -371,8 +371,11 @@ class ModelsPage(BaseConfigPage):
         self.filter_status_label = QLabel("Inheriting all settings from Global Filter", self)
         filter_card_layout.addWidget(self.filter_status_label, stretch=1)
 
-        self.edit_filter_btn = QPushButton("⚙ Configure Filter Overrides...", self)
-        self.edit_filter_btn.setToolTip("Switch to Filters page and edit custom overrides for this model")
+        self.edit_filter_btn = QPushButton("⚙ Edit This Model's Output Filter Overrides...", self)
+        self.edit_filter_btn.setToolTip(
+            "Open the 'Output Filter' page scoped to this model. Its custom filter settings override the global output filter."
+        )
+        self.edit_filter_btn.setVisible(False)
         self.edit_filter_btn.clicked.connect(self._on_edit_filter_clicked)
         filter_card_layout.addWidget(self.edit_filter_btn)
 
@@ -1280,11 +1283,13 @@ class ModelsPage(BaseConfigPage):
         """Update the filter status card label based on active overrides."""
         m_filter = m.get("output_filter")
         if m_filter:
+            self.edit_filter_btn.setVisible(True)
             override_count = len(m_filter)
             self.filter_status_label.setText(
                 f"<span style='color: {self.tokens.status_info};'>Custom overrides active ({override_count} section{'s' if override_count != 1 else ''})</span>"
             )
         else:
+            self.edit_filter_btn.setVisible(False)
             self.filter_status_label.setText(
                 f"<span style='color: {self.tokens.text_muted};'>Inheriting all settings from Global Filter</span>"
             )

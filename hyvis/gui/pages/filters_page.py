@@ -21,7 +21,7 @@ from PySide6.QtWidgets import (
 )
 
 from hyvis.config import AppConfig, OutputFilterConfig
-from hyvis.gui.base_widgets import FloatSpinBox, SmoothScrollArea
+from hyvis.gui.base_widgets import FloatSpinBox, SemanticLabel, SmoothScrollArea
 from hyvis.gui.pages.base import BaseConfigPage
 from hyvis.gui.schema_binding import add_form_row, bind_field_metadata, set_widget_override_state
 from hyvis.gui.theme import CardTheme, TextRole
@@ -111,7 +111,7 @@ class FiltersPage(BaseConfigPage):
         banner_layout.setContentsMargins(6, 6, 6, 4)
         banner_layout.setSpacing(10)
 
-        self.banner_label = QLabel(self.banner_card)
+        self.banner_label = SemanticLabel(parent=self.banner_card, role=None)
         self.banner_label.setStyleSheet("border: none; background: transparent;")
         banner_layout.addWidget(self.banner_label, stretch=1)
 
@@ -396,11 +396,11 @@ class FiltersPage(BaseConfigPage):
                     k for k, v in ovr.items() if v is not None and _values_differ(v, self._global_filter.get(k))
                 ]
                 if divergent_keys:
-                    status = f"Custom Overrides ({len(divergent_keys)})"
+                    status = f"{len(divergent_keys)} Custom Overrides" # todo: use shared function to handle plural 's' 
                 else:
-                    status = "Inheriting Global"
+                    status = "Inherits Global Output Filter Settings"
             else:
-                status = "Inheriting Global"
+                status = "Inherits Global Output Filter Settings"
             self.scope_combo.addItem(f"Model {i + 1}: {model_id} ({status})")
 
         new_idx = min(prev_idx, self.scope_combo.count() - 1) if prev_idx >= 0 else 0
@@ -563,7 +563,8 @@ class FiltersPage(BaseConfigPage):
         self.banner_label.setText(
             f"<b>Configuring overrides for: <span style='color: {self.tokens.status_info};'>{model_id}</span></b><br>"
             f"<span style='color: {self.tokens.text_secondary};'>"
-            "Unchecked cards inherit live baseline settings from Global Output Filter.</span>"
+            "Checked sections use custom values for this model and override the Global Output Filter's settings.<br>"
+            "Unchecked sections inherit its settings.</span>"
         )
 
     def _populate_all_widgets(self, d: dict[str, Any]) -> None:
