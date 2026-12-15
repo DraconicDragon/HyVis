@@ -317,7 +317,7 @@ def build_markdown() -> str:
             "> [!NOTE]",
             "> Requesting access explicitly shares your email address with the repository owner. If you prefer to avoid this, maybe you can find a kind soul who will reupload the model.",
             ">",
-            "> This person has mirrored the most notable models in public repositories: https://huggingface.co/Mooshie. You can use the `source` config option to point to these public repositories instead of the gated ones.",
+            "> This person has mirrored the most notable models in public repositories: <https://huggingface.co/Mooshie>. You can use the `source` config option to point to these public repositories instead of the gated ones.",
             '> Example: `source = "Mooshie/caformer_b36.dbv4-full"`',
             "",
             "### Special Mentions",
