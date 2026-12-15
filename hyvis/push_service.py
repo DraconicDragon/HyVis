@@ -94,6 +94,13 @@ async def drain_push_queue(
                         logger.error("Failed pushing tags for %s: %s", file_hash[:8], exc)
                         db.record_push_attempt_error(file_hash, str(exc))
 
+                except Exception as exc:
+                    total_err += 1
+                    if progress:
+                        progress.tick(errors=1)
+                    logger.exception("Unexpected error pushing tags for %s: %s", file_hash[:8], exc)
+                    db.record_push_attempt_error(file_hash, f"{type(exc).__name__}: {exc}")
+
         finally:
             # Always clear successfully pushed files, even on disconnect or Ctrl+C
             if successful_hashes:

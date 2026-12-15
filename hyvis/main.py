@@ -582,11 +582,22 @@ async def _main_impl() -> int:
 
             if missing_paths:
                 assert hydrus is not None
-                hydrus.resolve_paths(
-                    missing_paths,
-                    progress_callback=lambda d, t: inline_progress("Resolving missing paths", d, t),
-                )
-                clear_line()
+                try:
+                    hydrus.resolve_paths(
+                        missing_paths,
+                        progress_callback=lambda d, t: inline_progress("Resolving missing paths", d, t),
+                    )
+                    clear_line()
+                except HydrusConnectionError as exc:
+                    clear_line()
+                    print(_c(f"\nERROR: Hydrus connection lost during path resolution: {exc}", RED), file=sys.stderr)
+                    logger.error("Hydrus connection lost during path resolution: %s", exc)
+                    return 1
+                except HydrusError as exc:
+                    clear_line()
+                    print(_c(f"\nERROR: Hydrus API error during path resolution: {exc}", RED), file=sys.stderr)
+                    logger.error("Hydrus API error during path resolution: %s", exc)
+                    return 1
                 with Database(db_path) as db:
                     for fi in missing_paths:
                         if fi.local_path:
@@ -713,8 +724,14 @@ async def _main_impl() -> int:
                                 num_frames=fi.num_frames,
                             )
             except HydrusConnectionError as exc:
+                clear_line()
                 print(_c(f"\nERROR: Hydrus connection lost during path resolution: {exc}", RED), file=sys.stderr)
                 logger.error("Hydrus connection lost during path resolution: %s", exc)
+                return 1
+            except HydrusError as exc:
+                clear_line()
+                print(_c(f"\nERROR: Hydrus API error during path resolution: {exc}", RED), file=sys.stderr)
+                logger.error("Hydrus API error during path resolution: %s", exc)
                 return 1
         logger.debug(
             "Path resolution: %d total (%d from local DB cache, %d online in %.1f ms)",
@@ -852,12 +869,16 @@ async def _main_impl() -> int:
                         "Sent %d files to rejected preview page '%s'", len(all_rejected_hashes), p.rejected_page_name
                     )
 
-        except HydrusError as exc:
-            print(_c(f"\nERROR: Failed to set up preview page: {exc}", RED), file=sys.stderr)
-            if args.yes:
-                print(_c("  Tip: You can pass --no-preview to skip previewing pages.", DIM), file=sys.stderr)
-            logger.error("Failed to set up preview page: %s", exc)
+        except HydrusConnectionError as exc:
+            print(_c(f"\nERROR: Hydrus connection lost while setting up preview: {exc}", RED), file=sys.stderr)
+            logger.error("Hydrus connection lost while setting up preview: %s", exc)
             return 1
+        except HydrusError as exc:
+            print(_c(f"\n  WARNING: Failed to set up preview page: {exc}", YELLOW), file=sys.stderr)
+            print(_c("  Continuing without preview.", DIM), file=sys.stderr)
+            if args.yes:
+                print(_c("  Tip: Pass --no-preview to suppress preview setup.", DIM), file=sys.stderr)
+            logger.warning("Preview setup failed; continuing without preview: %s", exc)
 
         print()
 
