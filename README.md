@@ -175,6 +175,23 @@ Otherwise your GPU should support cu128 and you may even increase value to `cu13
 
 ---
 
+## Updating
+
+You can update HyVis by using the commands below *or* use the `setup_*` scripts in the repository root.  
+The scripts assume the setup scripts were used for installation / the installation steps were followed, so if you are an advanced user and installed HyVis some other way, then you may not want use the scripts (though they should work if you followed the install steps using `uv`).
+
+```bash
+cd HyVis
+source .venv/bin/activate      # Linux / macOS
+# .venv\Scripts\activate.bat      # Windows CMD
+# .venv\Scripts\Activate.ps1      # Windows PowerShell
+
+git pull
+pip install .
+```
+
+---
+
 ## Usage
 
 ### Desktop Interface (GUI)
