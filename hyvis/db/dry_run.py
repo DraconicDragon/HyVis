@@ -80,13 +80,21 @@ class DryRunDatabase(Database):
         mime: str | None = None,
         num_frames: int | None = None,
         status: FileStatus | str = FileStatus.ACTIVE,
+        decode_method: str | None = None,
+        last_error: str | None = None,
     ) -> None:
         """No-op: Drop file metadata persistence."""
-        del file_hash, file_path, mime, num_frames, status
+        del file_hash, file_path, mime, num_frames, status, decode_method, last_error
 
-    def mark_file_status(self, file_hash: str, status: FileStatus | str) -> None:
+    def mark_file_status(
+        self,
+        file_hash: str,
+        status: FileStatus | str,
+        *,
+        last_error: str | None = None,
+    ) -> None:
         """No-op."""
-        del file_hash, status
+        del file_hash, status, last_error
 
     def set_meta(self, key: str, value: str) -> None:
         del key, value
