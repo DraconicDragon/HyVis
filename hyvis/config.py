@@ -557,12 +557,21 @@ class OutputFilterConfig(StrictBaseModel):
     include_tags: list[str] = Field(
         default_factory=list,
         title="Include Tags",
-        description="Explicit list of tags to always include, bypassing any allowed_categories restriction (exact matches).",
+        description=(
+            "Whitelist of specific tags that bypass 'allowed_categories' restrictions.\n\n"
+            "Note: This does NOT force-add tags unconditionally - the predicted tag's confidence score "
+            "must still be above the threshold, and 'exclude_tags' as well as category/subset limits still apply.\n"
+            "Matches exact tag names before replacements/prefixes (spaces and underscores are treated equivalently)."
+        ),
     )
     exclude_tags: list[str] = Field(
         default_factory=list,
         title="Exclude Tags",
-        description="Explicit list of tags to always discard, even if their category is allowed (exact matches).",
+        description=(
+            "Blacklist of specific tags to drop from model output, even if their category is allowed "
+            "or are set in 'include_tags'.\n\n"
+            "Matches exact tag names before replacements/prefixes (spaces and underscores are treated equivalently)."
+        ),
     )
     category_thresholds: dict[str, CategoryThresholdConfig] = Field(
         default_factory=dict,
@@ -1211,6 +1220,11 @@ class AppConfig(StrictBaseModel):
         """
         errors: list[str] = []
 
+        def _find_include_exclude_conflicts(include_tags: list[str], exclude_tags: list[str]) -> list[str]:
+            inc_norm = {t.strip().replace("_", " ") for t in include_tags if t.strip()}
+            exc_norm = {t.strip().replace("_", " ") for t in exclude_tags if t.strip()}
+            return sorted(inc_norm & exc_norm)
+
         if not self.hydrus.tag_queries and not self.hydrus.page_queries and not has_extra_hashes:
             errors.append(
                 "[hydrus] At least one [[hydrus.tag_queries]] or [[hydrus.page_queries]] entry is required, "
@@ -1234,7 +1248,14 @@ class AppConfig(StrictBaseModel):
                 "No tags will ever be emitted under this configuration."
             )
 
-        # Check per-model overrides for dead emission paths
+        global_conflicts = _find_include_exclude_conflicts(of.include_tags, of.exclude_tags)
+        if global_conflicts:
+            errors.append(
+                "[output_filter] Tag(s) appear in both 'include_tags' and 'exclude_tags': "
+                f"{', '.join(global_conflicts)}"
+            )
+
+        # Check per-model overrides for dead emission paths and include/exclude conflicts
         for idx, model_cfg in enumerate(self.inference.models):
             if model_cfg.output_filter is not None:
                 eff_of = self.resolved_output_filter(model_cfg)
@@ -1244,6 +1265,15 @@ class AppConfig(StrictBaseModel):
                         "'allowed_categories' is set to an empty list [] and 'include_tags' is empty. "
                         "No tags will ever be emitted for this model."
                     )
+
+                if model_cfg.output_filter.model_fields_set & {"include_tags", "exclude_tags"}:
+                    m_conflicts = _find_include_exclude_conflicts(eff_of.include_tags, eff_of.exclude_tags)
+                    if m_conflicts:
+                        errors.append(
+                            f"[inference.models.{idx}.output_filter] Model #{idx + 1} ('{model_cfg.model_id}'): "
+                            "Tag(s) appear in both 'include_tags' and 'exclude_tags': "
+                            f"{', '.join(m_conflicts)}"
+                        )
 
         return errors
 
