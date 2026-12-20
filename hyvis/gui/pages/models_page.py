@@ -10,8 +10,8 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
-from PySide6.QtCore import QObject, QRunnable, Qt, QThreadPool, Signal
-from PySide6.QtGui import QColor
+from PySide6.QtCore import QObject, QRunnable, Qt, QThreadPool, QUrl, Signal
+from PySide6.QtGui import QColor, QDesktopServices
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QComboBox,
@@ -33,10 +33,12 @@ from PySide6.QtWidgets import (
 )
 
 from hyvis.config import AppConfig, InferenceConfig, ModelConfig
-from hyvis.gui.base_widgets import AutoResizingTableWidget, SemanticLabel, SmoothScrollArea
+from hyvis.gui.base_widgets import AppButton, AutoResizingTableWidget, SemanticLabel, SmoothScrollArea
+from hyvis.gui.dialogs import AppMessageDialog
 from hyvis.gui.pages.base import BaseConfigPage
 from hyvis.gui.schema_binding import add_form_row, set_combo_value, setup_field_tooltip
-from hyvis.gui.theme import CardTheme, TextRole, ThemeProperty
+from hyvis.gui.theme import ButtonSize, ButtonVariant, CardTheme, TextRole, ThemeProperty
+from hyvis.gui.tools import TagViewerDialog
 from hyvis.gui.widgets import (
     PathPickerWidget,
     SectionCard,
@@ -96,6 +98,59 @@ class _HfSizeWorker(QRunnable):
             self.signals.error.emit(str(exc))
 
 
+class _ModelActionWorkerSignals(QObject):
+    success = Signal(str)  # action_kind ("download_tags" | "download_model")
+    error = Signal(str, str)  # (action_kind, error_message)
+
+
+class _ModelActionWorker(QRunnable):
+    """Background worker to pre-download catalog files or full model variant artifacts."""
+
+    def __init__(
+        self,
+        *,
+        action_kind: str,
+        model_id: str,
+        source: str | None,
+        variant_id: str | None,
+        backend: str | None,
+        device: str,
+    ) -> None:
+        super().__init__()
+        self.action_kind = action_kind
+        self.model_id = model_id
+        self.source = source
+        self.variant_id = variant_id
+        self.backend = backend
+        self.device = device
+        self.signals = _ModelActionWorkerSignals()
+
+    def run(self) -> None:
+        try:
+            import vibe
+
+            if self.action_kind == "download_tags":
+                vibe.load_catalog(
+                    self.model_id,
+                    source=self.source,
+                    variant=self.variant_id,
+                    backend=self.backend,
+                    device=self.device,
+                    auto_download=True,
+                )
+            else:
+                vibe.download_variant(
+                    self.model_id,
+                    source=self.source,
+                    variant=self.variant_id,
+                    backend=self.backend,
+                    device=self.device,
+                )
+            self.signals.success.emit(self.action_kind)
+        except Exception as exc:
+            self.signals.error.emit(self.action_kind, str(exc))
+
+
 class ModelsPage(BaseConfigPage):
     """Configuration page for [[inference.models]]."""
 
@@ -108,6 +163,9 @@ class ModelsPage(BaseConfigPage):
         self._writable_tag_services: dict[str, str] = {}
         self._remote_sizes_cache: dict[str, dict[str, int]] = {}
         self._active_size_worker: _HfSizeWorker | None = None
+        self._active_download_worker: _ModelActionWorker | None = None
+        self._open_folder_target: Path | None = None
+        self._open_tag_viewers: dict[tuple[str, str | None, str | None], TagViewerDialog] = {}
         self._setup_ui()
 
     def refresh_theme(self) -> None:
@@ -269,16 +327,18 @@ class ModelsPage(BaseConfigPage):
         files_vbox.setContentsMargins(0, 4, 0, 0)
         files_vbox.setSpacing(6)
 
-        # 4-Column Table: File | Status | Local Size | Remote Size
-        self.files_table = AutoResizingTableWidget(0, 4, parent=self.files_container)
-        self.files_table.setHorizontalHeaderLabels(["File", "Status", "Local Size", "Remote Size"])
+        # 5-Column Table: File | Role | Status | Local Size | Remote Size
+        self.files_table = AutoResizingTableWidget(0, 5, parent=self.files_container)
+        self.files_table.setHorizontalHeaderLabels(["File", "Role", "Status", "Local Size", "Remote Size"])
         self.files_table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
         self.files_table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.Interactive)
         self.files_table.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeMode.Interactive)
         self.files_table.horizontalHeader().setSectionResizeMode(3, QHeaderView.ResizeMode.Interactive)
-        self.files_table.setColumnWidth(1, 95)
-        self.files_table.setColumnWidth(2, 90)
-        self.files_table.setColumnWidth(3, 95)
+        self.files_table.horizontalHeader().setSectionResizeMode(4, QHeaderView.ResizeMode.Interactive)
+        self.files_table.setColumnWidth(1, 130)
+        self.files_table.setColumnWidth(2, 95)
+        self.files_table.setColumnWidth(3, 90)
+        self.files_table.setColumnWidth(4, 95)
         self.files_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)  # Read-only
         files_vbox.addWidget(self.files_table)
 
@@ -295,19 +355,68 @@ class ModelsPage(BaseConfigPage):
         self.mismatch_card.setVisible(False)
         files_vbox.addWidget(self.mismatch_card)
 
-        # Bottom summary & Right-aligned check download size button
+        # Summary label
+        self.download_summary_lbl = SemanticLabel("", role=TextRole.SECONDARY, parent=self.files_container)
+        files_vbox.addWidget(self.download_summary_lbl)
+
+        # Asset Action Buttons Row
         action_row = QHBoxLayout()
         action_row.setContentsMargins(0, 0, 0, 0)
-        action_row.setSpacing(8)
+        action_row.setSpacing(6)
 
-        self.download_summary_lbl = QLabel(self.files_container)
-        self.download_summary_lbl.setStyleSheet(f"color: {self.tokens.text_secondary};")
-        action_row.addWidget(self.download_summary_lbl, stretch=1)
-
-        self.check_size_btn = QPushButton("Check Remote Sizes", self.files_container)
+        self.check_size_btn = AppButton(
+            "Check Remote Sizes",
+            variant=ButtonVariant.DEFAULT,
+            size=ButtonSize.SM,
+            parent=self.files_container,
+        )
         self.check_size_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.check_size_btn.clicked.connect(self._on_check_download_size)
         action_row.addWidget(self.check_size_btn)
+
+        self.download_tags_btn = AppButton(
+            "Download Tags",
+            variant=ButtonVariant.DEFAULT,
+            size=ButtonSize.SM,
+            parent=self.files_container,
+        )
+        self.download_tags_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.download_tags_btn.clicked.connect(lambda: self._start_download("download_tags"))
+        action_row.addWidget(self.download_tags_btn)
+
+        self.download_model_btn = AppButton(
+            "Download Model",
+            variant=ButtonVariant.PRIMARY,
+            size=ButtonSize.SM,
+            parent=self.files_container,
+        )
+        self.download_model_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        # Temporarily commented out the primary action while keeping its state target for download status updates.
+        # self.download_model_btn.clicked.connect(lambda: self._start_download("download_model"))
+        self.download_model_btn.hide()
+        action_row.addWidget(self.download_model_btn)
+
+        action_row.addStretch(1)
+
+        self.view_tags_btn = AppButton(
+            "View Tags...",
+            variant=ButtonVariant.DEFAULT,
+            size=ButtonSize.SM,
+            parent=self.files_container,
+        )
+        self.view_tags_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.view_tags_btn.clicked.connect(self._on_view_tags)
+        action_row.addWidget(self.view_tags_btn)
+
+        self.open_folder_btn = AppButton(
+            "Open Folder",
+            variant=ButtonVariant.GHOST,
+            size=ButtonSize.SM,
+            parent=self.files_container,
+        )
+        self.open_folder_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.open_folder_btn.clicked.connect(self._on_open_folder)
+        action_row.addWidget(self.open_folder_btn)
 
         files_vbox.addLayout(action_row)
         self.info_card.content_layout.addWidget(self.files_container)
@@ -769,11 +878,16 @@ class ModelsPage(BaseConfigPage):
         self._update_availability(model_id)
 
     def _update_availability(self, model_id: str) -> None:
-        """Inspect local availability offline and populate the 4-column artifact table."""
+        """Inspect local availability offline and populate the 5-column artifact table."""
         if not model_id:
             self.info_avail_lbl.setText(f"<span style='color: {self.tokens.text_muted};'>No model selected</span>")
             self.files_table.setRowCount(0)
             self.mismatch_card.setVisible(False)
+            self._open_folder_target = None
+            self.view_tags_btn.setEnabled(False)
+            self.open_folder_btn.setEnabled(False)
+            self.download_tags_btn.setEnabled(False)
+            self.download_model_btn.setEnabled(False)
             return
 
         source = self.source_picker.text().strip() or None
@@ -783,6 +897,7 @@ class ModelsPage(BaseConfigPage):
 
         try:
             import vibe
+            from vibe.registry import model_registry
 
             avail = vibe.check_availability(
                 model_id,
@@ -791,8 +906,17 @@ class ModelsPage(BaseConfigPage):
                 source=source,
                 variant=str(variant_id) if variant_id else None,
             )
+            plugin_cls = model_registry.get(model_id)
+            resolved_var = vibe.resolve_variant(
+                plugin_cls,
+                backend=backend_val if backend_val != "auto" else None,
+                variant=str(variant_id) if variant_id else None,
+                device=device_val,
+            ).resolve(plugin_cls.default_repo_id)
+            specs_by_id = {s.id: s for s in resolved_var.artifacts}
         except Exception:
             avail = None
+            specs_by_id = {}
 
         if not avail or not avail.variants:
             self.info_avail_lbl.setText(
@@ -801,16 +925,26 @@ class ModelsPage(BaseConfigPage):
             self.files_table.setRowCount(0)
             self.download_summary_lbl.setText("")
             self.check_size_btn.setEnabled(False)
+            self.view_tags_btn.setEnabled(False)
+            self.open_folder_btn.setEnabled(False)
+            self.download_tags_btn.setEnabled(False)
+            self.download_model_btn.setEnabled(False)
             self.mismatch_card.setVisible(False)
+            self._open_folder_target = None
             return
 
         target_var = avail.variants[0]
-        # Strictly show and count required artifacts; ignore optional files
-        artifacts = [a for a in target_var.artifacts if getattr(a, "required", True)]
+        catalog_ids = set(getattr(target_var, "catalog_artifact_ids", ()))
+        artifacts = [
+            a for a in target_var.artifacts if getattr(a, "required", True) or a.id in catalog_ids
+        ]
+        required_artifacts = [a for a in target_var.artifacts if getattr(a, "required", True)]
+        catalog_artifacts = [a for a in target_var.artifacts if a.id in catalog_ids]
 
-        total_req = len(artifacts)
-        cached_req = sum(1 for a in artifacts if a.is_available)
+        total_req = len(required_artifacts)
+        cached_req = sum(1 for a in required_artifacts if a.is_available)
         is_fully_cached = cached_req == total_req
+        all_catalog_local = bool(catalog_artifacts) and all(a.is_available for a in catalog_artifacts)
 
         # 1. Update 1-Line Status Label and Local Source Notice
         is_local_source = vibe.is_local_source(source)
@@ -844,10 +978,11 @@ class ModelsPage(BaseConfigPage):
                     f"<span style='color: {self.tokens.status_warning};'>○ Needs download</span> ({missing_count}/{total_req} {file_word} missing)"
                 )
                 self.info_avail_lbl.setToolTip(
-                    "Missing files will be downloaded automatically from Hugging Face on first inference run."
+                    "Missing files will be downloaded automatically from Hugging Face on first inference run, "
+                    "or you can pre-download them below."
                 )
 
-        # 2. Populate 4-Column Table: File | Status | Local Size | Remote Size
+        # 2. Populate 5-Column Table: File | Role | Status | Local Size | Remote Size
         self.files_table.blockSignals(True)
         self.files_table.setRowCount(len(artifacts))
 
@@ -859,6 +994,10 @@ class ModelsPage(BaseConfigPage):
 
         for row, art in enumerate(artifacts):
             item_flags = Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable
+            spec = specs_by_id.get(art.id)
+            subdir = getattr(spec, "hf_subdir", None) if spec is not None else None
+            rel_path = f"{subdir.strip('/')}/{art.name}" if subdir else art.name
+            is_catalog_only = not getattr(art, "required", True) and not getattr(art, "download_on_load", True)
 
             # Col 0: File Name
             f_item = QTableWidgetItem(art.name)
@@ -867,23 +1006,45 @@ class ModelsPage(BaseConfigPage):
                 f_item.setToolTip(f"Located at:\n{art.path}")
             elif is_local_source and source:
                 f_item.setToolTip(f"Missing from local directory:\n{source.removeprefix('local:')}")
+            elif is_catalog_only:
+                f_item.setToolTip(
+                    f"Optional catalog file ({rel_path}).\nSkipped during normal model loading; fetched by 'Download Tags'."
+                )
             else:
                 f_item.setToolTip(f"Missing from local cache.\nWill be downloaded from HF: {repo_id}")
             self.files_table.setItem(row, 0, f_item)
 
-            # Col 1: Status
-            status_item = QTableWidgetItem("● Cached" if art.is_available else "○ Missing")
+            # Col 1: Role(s)
+            roles = getattr(art, "roles", ())
+            role_text = ", ".join(r.value if hasattr(r, "value") else str(r) for r in roles) or "-"
+            if is_catalog_only:
+                role_text = f"{role_text} (catalog)"
+            role_item = QTableWidgetItem(role_text)
+            role_item.setFlags(item_flags)
+            self.files_table.setItem(row, 1, role_item)
+
+            # Col 2: Status
+            if art.is_available:
+                status_text = "● Cached"
+                status_color = self.tokens.status_success
+            elif is_catalog_only:
+                status_text = "○ Optional"
+                status_color = self.tokens.text_muted
+            else:
+                status_text = "○ Missing"
+                status_color = self.tokens.status_warning
+            status_item = QTableWidgetItem(status_text)
             status_item.setFlags(item_flags)
-            status_item.setForeground(
-                QColor(self.tokens.status_success if art.is_available else self.tokens.status_warning)
-            )
+            status_item.setForeground(QColor(status_color))
             if art.is_available and art.path:
                 status_item.setToolTip(f"Located at:\n{art.path}")
+            elif is_catalog_only:
+                status_item.setToolTip("Optional catalog metadata file; only fetched when clicking 'Download Tags'.")
             else:
                 status_item.setToolTip("Not found in local cache or folder.")
-            self.files_table.setItem(row, 1, status_item)
+            self.files_table.setItem(row, 2, status_item)
 
-            # Col 2: Local Size
+            # Col 3: Local Size
             local_bytes: int | None = None
             if art.is_available and art.path and Path(art.path).is_file():
                 local_bytes = Path(art.path).stat().st_size
@@ -894,15 +1055,19 @@ class ModelsPage(BaseConfigPage):
             local_item.setFlags(item_flags)
             local_item.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
 
-            # Col 3: Remote Size
-            if art.name in remote_sizes:
+            # Col 4: Remote Size (exact subdir match first, then flat name fallback)
+            rem_bytes: int | None = None
+            if rel_path in remote_sizes:
+                rem_bytes = remote_sizes[rel_path]
+            elif not subdir and art.name in remote_sizes:
                 rem_bytes = remote_sizes[art.name]
+
+            if rem_bytes is not None:
                 rem_str = _format_bytes(rem_bytes)
                 has_remote_estimates = True
-                if not art.is_available:
+                if getattr(art, "required", True) and not art.is_available:
                     total_missing_bytes += rem_bytes
 
-                # Compare local bytes against expected remote bytes (tolerate minor header diffs <= 1KB)
                 if local_bytes is not None and abs(local_bytes - rem_bytes) > 1024:
                     mismatched_files.append((art.name, local_bytes, rem_bytes))
                     local_item.setText(f"{local_str} ⚠")
@@ -914,8 +1079,8 @@ class ModelsPage(BaseConfigPage):
             remote_item = QTableWidgetItem(rem_str)
             remote_item.setFlags(item_flags)
             remote_item.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-            self.files_table.setItem(row, 2, local_item)
-            self.files_table.setItem(row, 3, remote_item)
+            self.files_table.setItem(row, 3, local_item)
+            self.files_table.setItem(row, 4, remote_item)
 
         self.files_table.blockSignals(False)
 
@@ -934,29 +1099,88 @@ class ModelsPage(BaseConfigPage):
         else:
             self.mismatch_card.setVisible(False)
 
-        # 4. Action Button & Summary
+        # 4. Resolve Open Folder Target & Action Buttons
+        folder_target: Path | None = None
+        if is_local_source and source:
+            raw_local = Path(os.path.expanduser(source.removeprefix("local:").strip()))
+            if raw_local.is_dir():
+                folder_target = raw_local
+        else:
+            for art in target_var.artifacts:
+                if art.is_available and art.path and Path(art.path).exists():
+                    folder_target = Path(art.path).parent
+                    break
+        self._open_folder_target = folder_target
+        self.open_folder_btn.setEnabled(folder_target is not None)
+        if folder_target is not None:
+            self.open_folder_btn.setToolTip(f"Open folder:\n{folder_target}")
+        else:
+            self.open_folder_btn.setToolTip("No local folder or cached files available to open yet.")
+
+        can_view_tags = is_fully_cached or all_catalog_local
+        self.view_tags_btn.setEnabled(can_view_tags)
+        if can_view_tags:
+            self.view_tags_btn.setToolTip("Open the tag catalog viewer window for this model.")
+        elif catalog_artifacts:
+            self.view_tags_btn.setToolTip("Click 'Download Tags' or 'Download Model' first to inspect tags.")
+        else:
+            self.view_tags_btn.setToolTip("This model embeds its tag catalog in weights; download the model first.")
+
+        busy_downloading = self._active_download_worker is not None
+
         if not repo_id:
             self.check_size_btn.setEnabled(False)
             self.check_size_btn.setToolTip("No Hugging Face repository defined for this model.")
+            self.download_tags_btn.setEnabled(False)
+            self.download_model_btn.setEnabled(False)
             self.download_summary_lbl.setText("No remote repository.")
         else:
-            self.check_size_btn.setEnabled(True)
+            self.check_size_btn.setEnabled(not busy_downloading and self._active_size_worker is None)
             self.check_size_btn.setToolTip(f"Query Hugging Face API to check sizes from '{repo_id}'.")
-            if is_fully_cached:
-                if has_remote_estimates:
-                    self.download_summary_lbl.setText("All file sizes verified against repository.")
-                else:
-                    self.download_summary_lbl.setText("All required files present on disk.")
+
+            if is_local_source:
+                self.download_tags_btn.setEnabled(False)
+                self.download_tags_btn.setToolTip("Downloads are disabled when loading from a local folder.")
+                self.download_model_btn.setEnabled(False)
+                self.download_model_btn.setToolTip("Downloads are disabled when loading from a local folder.")
+                self.download_summary_lbl.setText(
+                    "All required files present in local folder."
+                    if is_fully_cached
+                    else "Local folder mode (downloads disabled)."
+                )
             else:
-                if is_local_source:
-                    self.download_summary_lbl.setText("Local folder mode (downloads disabled).")
+                can_dl_tags = bool(catalog_artifacts) and not all_catalog_local and not is_fully_cached
+                self.download_tags_btn.setEnabled(can_dl_tags and not busy_downloading)
+                if not catalog_artifacts:
+                    self.download_tags_btn.setToolTip("No standalone tag catalog file exists for this model.")
+                elif all_catalog_local or is_fully_cached:
+                    self.download_tags_btn.setToolTip("Tag catalog files are already cached locally.")
+                else:
+                    self.download_tags_btn.setToolTip("Download only the lightweight tag catalog files (skips weights).")
+
+                self.download_model_btn.setEnabled((not is_fully_cached) and not busy_downloading)
+                self.download_model_btn.setToolTip(
+                    "All required model files are already cached."
+                    if is_fully_cached
+                    else "Pre-download all required files for this model variant now."
+                )
+
+                if busy_downloading:
+                    pass
+                elif is_fully_cached:
+                    if has_remote_estimates:
+                        self.download_summary_lbl.setText("All file sizes verified against repository.")
+                    else:
+                        self.download_summary_lbl.setText("All required files present on disk.")
                 elif has_remote_estimates:
                     self.download_summary_lbl.setText(
                         f"Total to download: ~{_format_bytes(total_missing_bytes)}. "
-                        "Files will be downloaded automatically."
+                        "Click 'Download Model' to pre-fetch, or let inference download automatically."
                     )
                 else:
-                    self.download_summary_lbl.setText("Download size unknown. Files will be downloaded automatically.")
+                    self.download_summary_lbl.setText(
+                        "Download size unknown. Click 'Download Model' to pre-fetch, or let inference download automatically."
+                    )
 
     def _get_effective_repo_id(self, model_id: str, variant_id: str | None = None) -> str:
         """Resolve effective Hugging Face repo ID for size checking and metadata display."""
@@ -1021,6 +1245,125 @@ class ModelsPage(BaseConfigPage):
         self.download_summary_lbl.setText(
             f"<span style='color: {self.tokens.status_danger};'>Failed to check size: {err_msg[:60]}</span>"
         )
+
+    def _start_download(self, action_kind: str) -> None:
+        if self._active_download_worker is not None:
+            return
+        model_id = self.model_id_combo.currentText().strip()
+        if not model_id:
+            return
+
+        source = self.source_picker.text().strip() or None
+        variant_id = self.variant_combo.currentData()
+        backend_val = self.backend_combo.currentText().strip()
+        device_val = self.device_combo.currentText().strip()
+
+        self.download_tags_btn.clearFocus()
+        self.download_model_btn.clearFocus()
+        self.download_tags_btn.setEnabled(False)
+        self.download_model_btn.setEnabled(False)
+        self.check_size_btn.setEnabled(False)
+
+        if action_kind == "download_tags":
+            self.download_tags_btn.setText("Downloading...")
+            self.download_summary_lbl.setText(f"Downloading tag catalog for '{model_id}'...")
+        else:
+            self.download_model_btn.setText("Downloading...")
+            self.download_summary_lbl.setText(f"Downloading required model files for '{model_id}'...")
+
+        self._active_download_worker = _ModelActionWorker(
+            action_kind=action_kind,
+            model_id=model_id,
+            source=source,
+            variant_id=str(variant_id) if variant_id else None,
+            backend=backend_val if backend_val != "auto" else None,
+            device=device_val,
+        )
+        self._active_download_worker.signals.success.connect(self._on_download_success)
+        self._active_download_worker.signals.error.connect(self._on_download_error)
+        QThreadPool.globalInstance().start(self._active_download_worker)
+
+    def _on_download_success(self, action_kind: str) -> None:
+        del action_kind
+        self._active_download_worker = None
+        self.download_tags_btn.setText("Download Tags")
+        self.download_model_btn.setText("Download Model")
+        model_id = self.model_id_combo.currentText().strip()
+        self._update_availability(model_id)
+
+    def _on_download_error(self, action_kind: str, err_msg: str) -> None:
+        self._active_download_worker = None
+        self.download_tags_btn.setText("Download Tags")
+        self.download_model_btn.setText("Download Model")
+        model_id = self.model_id_combo.currentText().strip()
+        self._update_availability(model_id)
+        label = "Tag catalog download" if action_kind == "download_tags" else "Model download"
+        self.download_summary_lbl.setText(
+            f"<span style='color: {self.tokens.status_danger};'>{label} failed.</span>"
+        )
+        AppMessageDialog.warning(
+            self,
+            f"{label} Failed",
+            f"Could not download files for '{model_id}'.",
+            detailed_text=err_msg,
+        )
+
+    def _on_open_folder(self) -> None:
+        if self._open_folder_target is not None and self._open_folder_target.exists():
+            QDesktopServices.openUrl(QUrl.fromLocalFile(str(self._open_folder_target)))
+
+    def _on_view_tags(self) -> None:
+        model_id = self.model_id_combo.currentText().strip()
+        if not model_id:
+            return
+
+        source = self.source_picker.text().strip() or None
+        variant_raw = self.variant_combo.currentData()
+        variant_id = str(variant_raw) if variant_raw else None
+        backend_val = self.backend_combo.currentText().strip()
+        device_val = self.device_combo.currentText().strip()
+
+        viewer_key = (model_id, variant_id, source)
+        existing = self._open_tag_viewers.get(viewer_key)
+        if existing is not None:
+            existing.raise_()
+            existing.activateWindow()
+            return
+
+        try:
+            import vibe
+
+            bundle = vibe.load_catalog(
+                model_id,
+                source=source,
+                variant=variant_id,
+                backend=backend_val if backend_val != "auto" else None,
+                device=device_val,
+                auto_download=False,
+            )
+            desc = vibe.describe(model_id)
+            display_name = desc.identity.display_name
+        except Exception as exc:
+            AppMessageDialog.warning(
+                self,
+                "Could Not Load Tag Catalog",
+                f"Failed to load tag catalog for '{model_id}'.",
+                detailed_text=str(exc),
+            )
+            return
+
+        dlg = TagViewerDialog(
+            model_id=model_id,
+            display_name=display_name,
+            catalog=bundle.catalog,
+            thresholds=bundle.thresholds,
+            variant_id=bundle.variant_id,
+            loaded_from_weights=bundle.loaded_from_weights,
+            parent=self,
+        )
+        self._open_tag_viewers[viewer_key] = dlg
+        dlg.finished.connect(lambda _res, k=viewer_key: self._open_tag_viewers.pop(k, None))
+        dlg.show()
 
     def _update_device_constraints(self) -> None:
         """Enforce batch_size=1 when hardware device is CPU."""
