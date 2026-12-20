@@ -396,7 +396,7 @@ class FiltersPage(BaseConfigPage):
                     k for k, v in ovr.items() if v is not None and _values_differ(v, self._global_filter.get(k))
                 ]
                 if divergent_keys:
-                    status = f"{len(divergent_keys)} Custom Overrides" # todo: use shared function to handle plural 's' 
+                    status = f"{len(divergent_keys)} Custom Override{'s' if len(divergent_keys) != 1 else ''}"
                 else:
                     status = "Inherits Global Output Filter Settings"
             else:
