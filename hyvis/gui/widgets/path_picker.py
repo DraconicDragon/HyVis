@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import os
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any, Literal
 
@@ -10,6 +10,7 @@ from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QDragEnterEvent, QDragLeaveEvent, QDropEvent
 from PySide6.QtWidgets import QHBoxLayout, QLineEdit, QPushButton, QVBoxLayout, QWidget
 
+from hyvis.config import FieldUIMeta
 from hyvis.gui.base_widgets import SemanticLabel
 from hyvis.gui.theme import TextRole, ThemeProperty, WidgetState
 
@@ -107,8 +108,8 @@ class PathPickerWidget(QWidget):
         set_placeholder: bool = True,
         apply_default: bool = True,
     ) -> None:
-        extra = getattr(field_info, "json_schema_extra", None)
-        if isinstance(extra, Mapping) and extra.get("picker") == "directory":
+        meta = FieldUIMeta.from_field_info(field_info)
+        if meta.picker == "directory":
             self.set_mode("directory")
         examples = getattr(field_info, "examples", None)
         if set_placeholder and examples and isinstance(examples[0], (str, int, float)):

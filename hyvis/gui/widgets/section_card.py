@@ -6,6 +6,7 @@ from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QMouseEvent
 from PySide6.QtWidgets import QCheckBox, QFormLayout, QFrame, QHBoxLayout, QLabel, QVBoxLayout, QWidget
 
+from hyvis.config import FieldUIMeta
 from hyvis.gui.base_widgets import SemanticLabel
 from hyvis.gui.schema_binding import validate_field_ui_metadata
 from hyvis.gui.theme import AutoRepolishMixin, CardTheme, TextRole, ThemeProperty, WidgetState
@@ -40,16 +41,26 @@ class SectionCard(AutoRepolishMixin, QFrame):
         parent: QWidget | None = None,
         *,
         field_info: Any = None,
+        hint: str = "",
+        note: str = "",
+        note_tone: TextRole = TextRole.SECONDARY,
         collapsible: bool = False,
         collapsed: bool = False,
     ) -> None:
         super().__init__(parent)
         if field_info is not None:
             validate_field_ui_metadata(field_info, field_label=field_name or "SectionCard")
+            meta = FieldUIMeta.from_field_info(field_info, field_label=field_name or "SectionCard")
             title = title or str(field_info.title)
             tooltip = tooltip or str(field_info.description)
+            hint = hint or (meta.hint or "")
+            if not note and meta.note:
+                note = meta.note
+                note_tone = TextRole(meta.note_tone)
 
         self._title = title
+        self._hint_text = hint
+        self._note_text = note
         self._is_checkable = False
         self._is_collapsible = False
         self._is_collapsed = False
@@ -101,12 +112,24 @@ class SectionCard(AutoRepolishMixin, QFrame):
 
         card_layout.addWidget(self._header_widget)
 
+        self._hint_label = SemanticLabel(hint, role=TextRole.SECONDARY, parent=self, markdown=True)
+        self._hint_label.setContentsMargins(6, 0, 6, 0)
+        self._hint_label.setStyleSheet("border: none; background: transparent;")
+        self._hint_label.setVisible(bool(hint))
+        card_layout.addWidget(self._hint_label)
+
         # Content container
         self._content_widget = QWidget(self)
         self._content_layout = QVBoxLayout(self._content_widget)
         self._content_layout.setContentsMargins(*self._CONTENT_MARGINS)
         self._content_layout.setSpacing(6)
         card_layout.addWidget(self._content_widget)
+
+        self._note_label = SemanticLabel(note, role=note_tone, parent=self, markdown=True)
+        self._note_label.setContentsMargins(6, 0, 6, 2)
+        self._note_label.setStyleSheet("border: none; background: transparent;")
+        self._note_label.setVisible(bool(note))
+        card_layout.addWidget(self._note_label)
 
         if collapsible:
             self.setCollapsible(True)
@@ -134,6 +157,12 @@ class SectionCard(AutoRepolishMixin, QFrame):
         has_content = bool(self._title or self._is_checkable or self._is_collapsible or self._badge_label.isVisible())
         self._header_widget.setVisible(has_content)
 
+    def _sync_body_visibility(self) -> None:
+        visible = not (self._is_collapsible and self._is_collapsed)
+        self._hint_label.setVisible(visible and bool(self._hint_text))
+        self._content_widget.setVisible(visible)
+        self._note_label.setVisible(visible and bool(self._note_text))
+
     def _sync_title_cursor(self) -> None:
         interactive = self._is_checkable or self._is_collapsible
         self._title_label.setCursor(Qt.CursorShape.PointingHandCursor if interactive else Qt.CursorShape.ArrowCursor)
@@ -160,12 +189,15 @@ class SectionCard(AutoRepolishMixin, QFrame):
         self._update_header_visibility()
         if not checkable:
             self._content_widget.setEnabled(True)
+            self._note_label.setEnabled(True)
 
     def setChecked(self, checked: bool) -> None:
         self._checkbox.blockSignals(True)
         self._checkbox.setChecked(checked)
         self._checkbox.blockSignals(False)
-        self._content_widget.setEnabled(checked if self._is_checkable else True)
+        enabled = checked if self._is_checkable else True
+        self._content_widget.setEnabled(enabled)
+        self._note_label.setEnabled(enabled)
 
     def isChecked(self) -> bool:
         return self._checkbox.isChecked() if self._is_checkable else True
@@ -179,9 +211,7 @@ class SectionCard(AutoRepolishMixin, QFrame):
         self._update_header_visibility()
         if not collapsible:
             self._is_collapsed = False
-            self._content_widget.setVisible(True)
-        else:
-            self._content_widget.setVisible(not self._is_collapsed)
+        self._sync_body_visibility()
 
     def isCollapsible(self) -> bool:
         return self._is_collapsible
@@ -191,7 +221,7 @@ class SectionCard(AutoRepolishMixin, QFrame):
         changed = new_state != self._is_collapsed
         self._is_collapsed = new_state
         self._collapse_indicator.setText("▶" if self._is_collapsed else "▼")
-        self._content_widget.setVisible(not (self._is_collapsible and self._is_collapsed))
+        self._sync_body_visibility()
         self.updateGeometry()
         if changed:
             self.collapsedChanged.emit(self._is_collapsed)
@@ -218,12 +248,24 @@ class SectionCard(AutoRepolishMixin, QFrame):
             self._badge_label.setVisible(False)
         self._update_header_visibility()
 
+    def setHint(self, text: str) -> None:
+        self._hint_text = text
+        self._hint_label.setText(text)
+        self._sync_body_visibility()
+
+    def setNote(self, text: str, tone: TextRole = TextRole.SECONDARY) -> None:
+        self._note_text = text
+        self._note_label.setProperty(ThemeProperty.TEXT_ROLE, tone)
+        self._note_label.setText(text)
+        self._sync_body_visibility()
+
     def set_info_tooltip(self, tooltip: str) -> None:
         """Set the tooltip directly on the title label."""
         self._title_label.setToolTip(tooltip)
 
     def _on_check_toggled(self, checked: bool) -> None:
         self._content_widget.setEnabled(checked)
+        self._note_label.setEnabled(checked)
         self.toggled.emit(checked)
 
     def _on_collapse_clicked(self) -> None:

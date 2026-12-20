@@ -7,6 +7,8 @@ from __future__ import annotations
 import difflib
 import tomllib
 from collections.abc import Mapping
+from dataclasses import dataclass
+from enum import StrEnum
 from pathlib import Path
 from typing import Any, Literal, get_args, get_origin
 
@@ -23,7 +25,70 @@ from pydantic import (
 
 FieldSource = Literal["hydrus:tag_services", "vibe:models"]
 FieldPicker = Literal["file", "directory"]
+NoteTone = Literal["secondary", "muted", "warning", "info"]
 ThresholdAdjustMode = Literal["headroom", "additive", "multiplier"]
+
+_VALID_NOTE_TONES: frozenset[str] = frozenset({"secondary", "muted", "warning", "info"})
+
+
+class FieldMetaKey(StrEnum):
+    SOURCE = "source"
+    PICKER = "picker"
+    LABELS = "labels"
+    HINT = "hint"
+    NOTE = "note"
+    NOTE_TONE = "note_tone"
+
+
+@dataclass(frozen=True, slots=True)
+class FieldUIMeta:
+    source: FieldSource | None = None
+    picker: FieldPicker | None = None
+    labels: dict[str, str] | None = None
+    hint: str | None = None
+    note: str | None = None
+    note_tone: NoteTone = "secondary"
+
+    def to_extra(self) -> dict[str, Any]:
+        meta: dict[str, Any] = {}
+        for key in ("source", "picker", "labels", "hint", "note"):
+            value = getattr(self, key)
+            if value is not None:
+                meta[key] = dict(value) if key == "labels" else value
+        if self.note is not None and self.note_tone != "secondary":
+            meta[FieldMetaKey.NOTE_TONE.value] = self.note_tone
+        return meta
+
+    @classmethod
+    def from_field_info(cls, field_info: Any, *, field_label: str = "Field") -> FieldUIMeta:
+        extra = getattr(field_info, "json_schema_extra", None)
+        if not isinstance(extra, Mapping):
+            return cls()
+        valid_keys = {key.value for key in FieldMetaKey}
+        unknown = set(extra) - valid_keys
+        if unknown:
+            raise ValueError(f"{field_label} has unknown json_schema_extra keys: {sorted(unknown, key=str)}.")
+        hint, note = extra.get("hint"), extra.get("note")
+        for name, value in (("hint", hint), ("note", note)):
+            if value is not None and (not isinstance(value, str) or not value.strip()):
+                raise ValueError(f"{field_label} '{name}' must be a non-empty string.")
+        tone = extra.get("note_tone", "secondary")
+        if not isinstance(tone, str) or tone not in _VALID_NOTE_TONES:
+            raise ValueError(f"{field_label} 'note_tone' must be one of {sorted(_VALID_NOTE_TONES)}, got {tone!r}.")
+        if "note_tone" in extra and note is None:
+            raise ValueError(f"{field_label} defines 'note_tone' without a 'note'.")
+        labels = extra.get("labels")
+        if labels is not None and not isinstance(labels, Mapping):
+            raise TypeError(f"{field_label} 'labels' must be a mapping.")
+        return cls(
+            source=extra.get("source"),
+            picker=extra.get("picker"),
+            labels=dict(labels) if labels is not None else None,
+            hint=hint,
+            note=note,
+            note_tone=tone,
+        )  # type: ignore[arg-type]
+
 
 FrameCacheFormat = Literal["jpeg", "png", "jxl", "jxl_lossless", "webp", "webp_lossless"]
 
@@ -45,6 +110,9 @@ def field_meta(
     source: FieldSource | None = None,
     picker: FieldPicker | None = None,
     labels: Mapping[str, str] | None = None,
+    hint: str | None = None,
+    note: str | None = None,
+    note_tone: NoteTone = "secondary",
 ) -> dict[str, Any]:
     """
     Helper returning a typed dict[str, Any] for Field(json_schema_extra=...).
@@ -52,14 +120,7 @@ def field_meta(
     Provides type-checked discovery of UI sources, pickers, and static Literal display labels
     without triggering TypedDict invariance errors with type checkers.
     """
-    meta: dict[str, Any] = {}
-    if source is not None:
-        meta["source"] = source
-    if picker is not None:
-        meta["picker"] = picker
-    if labels is not None:
-        meta["labels"] = dict(labels)
-    return meta
+    return FieldUIMeta(source, picker, dict(labels) if labels is not None else None, hint, note, note_tone).to_extra()
 
 
 # endregion
@@ -528,7 +589,12 @@ class OutputFilterConfig(StrictBaseModel):
         ge=-1.0,
         le=1.0,
         title="TLT Relative Offset",
-        description="Relative offset applied to tag-level thresholds (-1.0 to 1.0). For example, 0.1 lowers threshold requirements by 10%.",
+        description=(
+            "Multiplies model-calibrated tag-level thresholds by (1 + offset) (-1.0 to 1.0).\n"
+            "• Positive values raise thresholds (stricter, e.g. 0.1 = +10%).\n"
+            "• Negative values lower thresholds (more permissive, e.g. -0.1 = -10%).\n\n"
+            "Does not affect 'default_threshold' or user category/tag threshold overrides."
+        ),
         examples=[0.0],
     )
     default_threshold: float = Field(
@@ -551,17 +617,29 @@ class OutputFilterConfig(StrictBaseModel):
     allowed_categories: list[str] | None = Field(
         default=None,
         title="Allowed Categories",
-        description="Limit output tags to specified categories. If disabled/omitted (null/None), all categories are allowed. An empty list [] allows no categories (useful if only allowing tags in include_tags).",
+        description=(
+            "Limit output tags to specified categories. If disabled/omitted (null/None), all categories are allowed. "
+            "An empty list [] allows no categories (useful if only allowing tags in 'include_tags')."
+        ),
+        json_schema_extra=field_meta(
+            hint="Only emit tags from these categories. Unchecked allows all. Checked + empty blocks all tags except **Include Tags**."
+        ),
         examples=[["rating", "general", "character"]],
     )
     include_tags: list[str] = Field(
         default_factory=list,
         title="Include Tags",
         description=(
-            "Whitelist of specific tags that bypass 'allowed_categories' restrictions.\n\n"
-            "Note: This does NOT force-add tags unconditionally - the predicted tag's confidence score "
-            "must still be above the threshold, and 'exclude_tags' as well as category/subset limits still apply.\n"
+            "Whitelist of specific predicted tags that bypass 'allowed_categories'.\n\n"
+            "Does NOT force-add tags: confidence thresholds, 'exclude_tags', "
+            "'max_tags_per_category', and 'max_tags_per_subset' still apply.\n"
             "Matches exact tag names before replacements/prefixes (spaces and underscores are treated equivalently)."
+        ),
+        json_schema_extra=field_meta(
+            hint=(
+                "Keep these predicted tags even if their category is filtered out. Does **not** force-add tags; "
+                "thresholds, **Exclude Tags**, and any **Max Tags** / **Subset** limits set below still apply."
+            )
         ),
     )
     exclude_tags: list[str] = Field(
@@ -569,19 +647,24 @@ class OutputFilterConfig(StrictBaseModel):
         title="Exclude Tags",
         description=(
             "Blacklist of specific tags to drop from model output, even if their category is allowed "
-            "or are set in 'include_tags'.\n\n"
+            "or listed in 'include_tags'.\n\n"
             "Matches exact tag names before replacements/prefixes (spaces and underscores are treated equivalently)."
+        ),
+        json_schema_extra=field_meta(
+            hint="Always drop these predicted tags, even if their category is allowed or listed in **Include Tags**."
         ),
     )
     category_thresholds: dict[str, CategoryThresholdConfig] = Field(
         default_factory=dict,
         title="Category Threshold Overrides",
         description="Static threshold overrides for specific output categories.",
+        json_schema_extra=field_meta(hint="Override confidence thresholds per category."),
     )
     tag_thresholds: dict[str, TagThresholdConfig] = Field(
         default_factory=dict,
         title="Tag Threshold Overrides",
-        description="Static threshold overrides for specific raw tag names.",
+        description="Static threshold overrides for specific raw tag names (spaces and underscores are treated equivalently).",
+        json_schema_extra=field_meta(hint="Override confidence thresholds for specific raw tags."),
     )
 
     @field_validator("category_thresholds", "tag_thresholds", mode="before")
@@ -599,29 +682,60 @@ class OutputFilterConfig(StrictBaseModel):
         default_factory=dict,
         title="Category Tag Prefix Mapping",
         description="Maps model output categories to custom namespace prefixes (e.g. character -> character:).",
+        json_schema_extra=field_meta(
+            hint="Prepend a namespace prefix to emitted tags in a category (e.g. `character` -> `character:`)."
+        ),
         examples=[{"character": "character:", "artist": "creator:"}],
     )
     tag_prefix_overrides: dict[str, str] = Field(
         default_factory=dict,
         title="Tag Prefix Overrides",
-        description="Maps specific raw tag names to custom prefixes, overriding category prefixes.",
+        description=(
+            "Maps specific tag names to custom prefixes, overriding their category prefix.\n"
+            "Set prefix to an empty string to strip the category prefix. "
+            "Matches pre-replacement tag names (spaces and underscores are treated equivalently)."
+        ),
+        json_schema_extra=field_meta(
+            hint="Override the category prefix for specific tags (matched before replacements). Leave prefix empty to strip it."
+        ),
     )
     tag_replacements: dict[str, str] = Field(
         default_factory=dict,
         title="Tag Replacements",
-        description="Replaces specific predicted tag names with alternative names before prefixing and output limits are applied.",
+        description=(
+            "Replaces predicted tag names after category/subset limits run, and before prefixing "
+            "and duplicate merging (duplicates keep the highest score).\n"
+            "Matches spaces and underscores equivalently."
+        ),
+        json_schema_extra=field_meta(
+            hint="Rename predicted tags after category/subset limits run, before prefixing and deduplication (e.g. `rating:g` -> `general`)."
+        ),
         examples=[{"rating:g": "general", "rating:s": "sensitive"}],
     )
     max_tags_per_category: dict[str, int] = Field(
         default_factory=dict,
         title="Max Tags Per Category",
-        description="Limits the maximum number of tags emitted per category, keeping only the highest-scoring tags.",
+        description=(
+            "Limits the maximum number of tags emitted per category, keeping the highest-scoring tags.\n"
+            "Tags belonging to any 'max_tags_per_subset' group are excluded from category counts."
+        ),
+        json_schema_extra=field_meta(
+            hint="Cap emitted tags per category (highest scores kept). Tags in **Joint Subset Limits** are excluded from this count."
+        ),
         examples=[{"general": 15, "character": 5}],
     )
     max_tags_per_subset: list[TagSubsetConfig] = Field(
         default_factory=list,
         title="Joint Subset Limits",
-        description="Joint output limits on arbitrary tag groups (e.g. only 1 tag among safe/questionable/explicit).",
+        description=(
+            "Joint output limits on arbitrary tag groups (e.g. only 1 tag among safe/questionable/explicit), "
+            "keeping the highest-scoring tags.\n"
+            "Matched tags are excluded from 'max_tags_per_category'. "
+            "If a tag appears in multiple subset groups, only the first group applies."
+        ),
+        json_schema_extra=field_meta(
+            hint="Cap emitted tags within a custom group (highest scores kept; excluded from category caps)."
+        ),
     )
 
     @model_validator(mode="after")
@@ -702,7 +816,10 @@ class ModelConfig(StrictBaseModel):
         default=None,
         title="Model-Specific Destination Tag Services",
         description="Optional per-model override for destination tag services. Completely replaces global services when set.",
-        json_schema_extra=field_meta(source="hydrus:tag_services"),
+        json_schema_extra=field_meta(
+            source="hydrus:tag_services",
+            hint="Override destination tag service(s) for this model. Replaces the global destination services entirely.",
+        ),
     )
 
 
@@ -747,11 +864,15 @@ class HydrusConfig(StrictBaseModel):
         default_factory=list,
         title="Tag Queries",
         description="Search queries based on tags and service keys to collect candidate files.",
+        json_schema_extra=field_meta(
+            hint="Search Hydrus for candidate files. Add a separate query per target tag service or search."
+        ),
     )
     page_queries: list[PageQueryConfig] = Field(
         default_factory=list,
         title="Page Queries",
         description="Queries targeting open pages/tabs in the Hydrus client.",
+        json_schema_extra=field_meta(hint="Pull candidate files directly from open media tabs in your Hydrus client."),
     )
     preview: PreviewConfig | None = Field(
         default=None,
@@ -762,17 +883,26 @@ class HydrusConfig(StrictBaseModel):
         default_factory=OutputTagServices,
         title="Destination Tag Services (Global)",
         description="Hydrus tag services where inferred tags will be written.",
-        json_schema_extra=field_meta(source="hydrus:tag_services"),
+        json_schema_extra=field_meta(
+            source="hydrus:tag_services",
+            hint="Hydrus tag service(s) where predicted tags are written. Must be writable services.",
+        ),
     )
     add_tags: list[AddTagConfig] = Field(
         default_factory=list,
         title="Post-Run Additional Tags",
         description="Extra tags to apply to files after all configured models have processed them successfully.",
+        json_schema_extra=field_meta(
+            hint="Extra tags applied after all configured models finish a file (e.g. `ai:tagged`)."
+        ),
     )
     remove_tags: list[RemoveTagConfig] = Field(
         default_factory=list,
         title="Post-Run Cleanup Tags",
         description="Cleanup rules for removing temporary search/queue tags from Hydrus after all models succeed.",
+        json_schema_extra=field_meta(
+            hint="Tags removed after all configured models finish a file (e.g. temporary queue tags)."
+        ),
     )
 
 
@@ -917,6 +1047,9 @@ class VideoConfig(StrictBaseModel):
             "Scene changes may trigger keyframes but it is not guaranteed.\n"
             "• Automatically skipped on intra-only codecs (MJPEG, ProRes, FFV1, etc.) and animated images."
         ),
+        json_schema_extra=field_meta(
+            note="Note: Many videos force periodic keyframes (e.g. every few seconds). Scene changes may trigger keyframes but it is not guaranteed. Keyframe extraction is skipped on intra-only codecs and animated images."
+        ),
     )
     max_keyframes: int = Field(
         default=64,
@@ -937,6 +1070,9 @@ class VideoConfig(StrictBaseModel):
             "frame caching and GPU inference.\n"
             "Compares downscaled RGB frames using both local tile spikes (small expressions/objects) "
             "and global drift (camera pans/lighting shifts)."
+        ),
+        json_schema_extra=field_meta(
+            hint="Drops near-identical frames (static holds, loops, overlapping keyframes) before caching and inference."
         ),
     )
     dedup_threshold: float = Field(
@@ -999,7 +1135,12 @@ class VideoConfig(StrictBaseModel):
                 "auto": "Auto (Memory for 1 model, Disk for 2+)",
                 "memory": "Memory Only (No disk writes; re-extracts per model)",
                 "disk": "Disk Cache (Save frames until all models finish)",
-            }
+            },
+            note=(
+                "Note: When disk caching is active on multi-model runs, the first model receives the original "
+                "in-memory decoded frames while subsequent models read the disk-cached frames. "
+                "Temporary frame folders are deleted per file as soon as all models finish that file."
+            ),
         ),
     )
     frame_cache_format: FrameCacheFormat = Field(
@@ -1138,6 +1279,18 @@ class AppConfig(StrictBaseModel):
         default_factory=VideoConfig,
         title="Video & Animation",
         description="Frame sampling and caching settings for videos and animated images.",
+        json_schema_extra=field_meta(
+            hint=(
+                "Samples representative frames from videos (MP4, WebM, MKV, etc.) and multi-frame animated images "
+                "(GIF, APNG, WebP, AVIF, JXL, etc.), taking each tag's highest score across sampled frames.\n"
+                "If disabled, videos / multi-frame animations are skipped. Single-frame images (i.e. 1-frame GIFs, WebPs, ...) continue to run normally."
+            ),
+            note=(
+                "Note: HyVis doesn't currently support any tagging model that is capable of understanding temporal content / natively handling video input. "
+                "Frame extraction here is thus more of a workaround to use static image taggers for video tagging."
+            ),
+            note_tone="warning",
+        ),
     )
 
     # region Helpers

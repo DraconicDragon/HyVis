@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import types
-from collections.abc import Mapping
 from typing import Any, Literal, Union, get_args, get_origin
 
 from pydantic_core import PydanticUndefined
@@ -17,6 +16,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from hyvis.config import FieldUIMeta
 from hyvis.gui.base_widgets import FloatSpinBox
 from hyvis.gui.theme import ThemeProperty, WidgetState
 
@@ -40,8 +40,8 @@ def validate_field_ui_metadata(
     field_info: Any, *, field_label: str = "Field"
 ) -> tuple[tuple[Any, ...] | None, dict[Any, str] | None]:
     """
-    Verify a Pydantic FieldInfo defines non-empty title/description and valid Literal labels.
-    Returns (literal_choices, labels_map).
+    Verify a Pydantic FieldInfo defines non-empty title/description, valid UI metadata keys,
+    and matching Literal labels. Returns (literal_choices, labels_map).
     """
     title = getattr(field_info, "title", None)
     if not title or not str(title).strip():
@@ -54,13 +54,13 @@ def validate_field_ui_metadata(
     core_type = _unwrap_optional(getattr(field_info, "annotation", None))
     choices: tuple[Any, ...] | None = tuple(get_args(core_type)) if get_origin(core_type) is Literal else None
 
-    extra = getattr(field_info, "json_schema_extra", None)
+    meta = FieldUIMeta.from_field_info(field_info, field_label=field_label)
     labels: dict[Any, str] | None = None
-    if isinstance(extra, Mapping) and "labels" in extra:
-        raw_labels = extra["labels"]
+    if meta.labels is not None:
+        raw_labels = meta.labels
         if choices is None:
             raise TypeError(f"{field_label} ('{title}') defines UI labels, but is not a Literal field.")
-        if not isinstance(raw_labels, Mapping) or set(raw_labels.keys()) != set(choices):
+        if set(raw_labels.keys()) != set(choices):
             raise ValueError(
                 f"{field_label} ('{title}') UI labels {sorted(raw_labels.keys(), key=str)} "
                 f"do not match Literal options {sorted(choices, key=str)}."

@@ -22,13 +22,13 @@ from hyvis.config import (
     FRAME_CACHE_EFFORT_RANGES,
     LOSSLESS_CACHE_FORMATS,
     AppConfig,
+    FieldUIMeta,
     VideoConfig,
     adjust_threshold,
 )
-from hyvis.gui.base_widgets import FloatSpinBox, SemanticLabel
+from hyvis.gui.base_widgets import FloatSpinBox
 from hyvis.gui.pages.base import BaseConfigPage
 from hyvis.gui.schema_binding import add_form_row, bind_field_metadata, set_combo_value
-from hyvis.gui.theme import TextRole
 from hyvis.gui.widgets import PathPickerWidget, SectionCard
 from hyvis.video.planner import FramePlanConfig, plan_frames
 
@@ -65,23 +65,6 @@ class VideoPage(BaseConfigPage):
         self.enabled_chk.setText("Enable")
         self.enabled_chk.toggled.connect(self._on_enabled_toggled)
         enable_layout.addWidget(self.enabled_chk)
-
-        desc_lbl = SemanticLabel(
-            "Samples representative frames from videos (MP4, WebM, MKV, etc.) and multi-frame animated images "
-            "(GIF, APNG, WebP, AVIF, JXL, etc.), taking each tag's highest score across sampled frames.\n"
-            "If disabled, videos / multi-frame animations are skipped. Single-frame images (i.e. 1-frame GIFs, WebPs, ...) continue to run normally.",
-            role=TextRole.SECONDARY,
-            parent=self.enable_card,
-        )
-        enable_layout.addWidget(desc_lbl)
-
-        note_lbl = SemanticLabel(
-            "Note: HyVis doesn't currently support any tagging model that is capable of understanding temporal content / natively handling video input. "
-            "Frame extraction here is thus more of a workaround to use static image taggers for video tagging.",
-            role=TextRole.WARNING,
-            parent=self.enable_card,
-        )
-        enable_layout.addWidget(note_lbl)
 
         self.enable_card.setContentLayout(enable_layout)
         layout.addWidget(self.enable_card)
@@ -131,26 +114,12 @@ class VideoPage(BaseConfigPage):
         self.keyframes_card.setChecked(True)
         self.keyframes_card.toggled.connect(self._on_keyframes_toggled)
 
-        kf_outer = QVBoxLayout()
-        kf_outer.setSpacing(6)
-
         kf_form = QFormLayout()
         kf_form.setSpacing(8)
         self.max_keyframes_spin = QSpinBox(self.keyframes_card)
         self.max_keyframes_spin.valueChanged.connect(lambda _: self.emit_changed())
         self._max_keyframes_label = add_form_row(kf_form, v_fields, "max_keyframes", self.max_keyframes_spin)
-        kf_outer.addLayout(kf_form)
-
-        kf_note = SemanticLabel(
-            "Note: Many videos force periodic keyframes (e.g. every few seconds). "
-            "Scene changes may trigger keyframes but it is not guaranteed. "
-            "Keyframe extraction is skipped on intra-only codecs and animated images.",
-            role=TextRole.SECONDARY,
-            parent=self.sampling_card,
-        )
-        kf_outer.addWidget(kf_note)
-
-        self.keyframes_card.setContentLayout(kf_outer)
+        self.keyframes_card.setContentLayout(kf_form)
         sampling_outer.addWidget(self.keyframes_card)
 
         # Frame deduplication nested SectionCard
@@ -213,6 +182,7 @@ class VideoPage(BaseConfigPage):
         self.cache_card = SectionCard(
             title="Frame Caching",
             tooltip="Controls whether extracted frames are streamed in memory or temporarily cached on disk for multi-model runs.",
+            note=FieldUIMeta.from_field_info(v_fields["frame_cache_mode"]).note or "",
             parent=container,
         )
         cache_outer = QVBoxLayout()
@@ -251,15 +221,6 @@ class VideoPage(BaseConfigPage):
         )
 
         cache_outer.addLayout(cache_form)
-
-        self.cache_note_label = SemanticLabel(
-            "Note: When disk caching is active on multi-model runs, the first model receives the original "
-            "in-memory decoded frames while subsequent models read the disk-cached frames. "
-            "Temporary frame folders are deleted per file as soon as all models finish that file.",
-            role=TextRole.SECONDARY,
-            parent=self.cache_card,
-        )
-        cache_outer.addWidget(self.cache_note_label)
 
         self.cache_card.setContentLayout(cache_outer)
         layout.addWidget(self.cache_card)
