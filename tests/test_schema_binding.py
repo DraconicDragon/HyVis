@@ -11,7 +11,7 @@ import pytest
 from pydantic import BaseModel, Field
 
 import hyvis.config as config_mod
-from hyvis.config import StrictBaseModel, VideoConfig, field_meta
+from hyvis.config import FieldUIMeta, StrictBaseModel, VideoConfig, field_meta
 from hyvis.gui.schema_binding import bind_field_metadata, setup_field_tooltip, validate_field_ui_metadata
 
 
@@ -138,3 +138,48 @@ def test_bind_field_metadata_does_not_emit_signals_and_pages_instantiate() -> No
     # Smoke-instantiate all 5 config pages
     for page_cls in (HydrusPage, VideoPage, ModelsPage, FiltersPage, AppDbPage):
         page_cls()
+
+
+def test_field_ui_meta_validation_and_serialization() -> None:
+    meta = FieldUIMeta(hint="Short hint", note="Bottom note", note_tone="warning")
+    assert meta.to_extra() == {"hint": "Short hint", "note": "Bottom note", "note_tone": "warning"}
+    assert FieldUIMeta(note="Plain note").to_extra() == {"note": "Plain note"}
+
+    class _InvalidMeta(BaseModel):
+        unknown_key: str = Field(default="", title="U", description="D", json_schema_extra={"hnt": "typo"})
+        empty_hint: str = Field(default="", title="H", description="D", json_schema_extra={"hint": "   "})
+        empty_note: str = Field(default="", title="N", description="D", json_schema_extra={"note": ""})
+        bad_tone: str = Field(
+            default="", title="T", description="D", json_schema_extra={"note": "x", "note_tone": "purple"}
+        )
+        orphan_tone: str = Field(default="", title="O", description="D", json_schema_extra={"note_tone": "warning"})
+
+    for fname in ("unknown_key", "empty_hint", "empty_note", "bad_tone", "orphan_tone"):
+        with pytest.raises(ValueError):
+            validate_field_ui_metadata(_InvalidMeta.model_fields[fname], field_label=fname)
+
+
+def test_section_card_renders_hint_and_note_states() -> None:
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    pytest.importorskip("PySide6")
+    from PySide6.QtWidgets import QApplication
+
+    from hyvis.gui.widgets.section_card import SectionCard
+
+    _app = QApplication.instance() or QApplication([])
+    kf_card = SectionCard(field_info=VideoConfig.model_fields["extract_keyframes"], hint="Card summary")
+    kf_card.setCheckable(True)
+    kf_card.setChecked(False)
+    assert not kf_card._hint_label.isHidden()
+    assert not kf_card._note_label.isHidden()
+    assert kf_card._hint_label.isEnabled() is True
+    assert kf_card._note_label.isEnabled() is False
+    kf_card.setChecked(True)
+    assert kf_card._note_label.isEnabled() is True
+
+    col_card = SectionCard(title="Details", hint="Summary", note="Footnote", collapsible=True, collapsed=True)
+    assert col_card._hint_label.isHidden()
+    assert col_card._note_label.isHidden()
+    col_card.setCollapsed(False)
+    assert not col_card._hint_label.isHidden()
+    assert not col_card._note_label.isHidden()
