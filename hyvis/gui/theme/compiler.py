@@ -146,6 +146,10 @@ SectionCard[state="overridden"], TagSubsetCard[state="overridden"], TagRuleCard[
     border: 1.5px solid {t.status_info};
     background-color: {t.status_info_tint};
 }}
+SectionCard[state="highlight"], TagSubsetCard[state="highlight"], TagRuleCard[state="highlight"] {{
+    border: 1.5px solid {t.accent};
+    background-color: {t.accent_tint};
+}}
 """
 
 
@@ -325,6 +329,18 @@ AutoResizingTableWidget[state="overridden"] {{
 }}
 QAbstractSpinBox[state="overridden"] QLineEdit {{
     background-color: {t.status_info_tint};
+}}
+QLineEdit[state="highlight"],
+QAbstractSpinBox[state="highlight"],
+QComboBox[state="highlight"],
+QListWidget[state="highlight"],
+QTableWidget[state="highlight"],
+AutoResizingTableWidget[state="highlight"] {{
+    border: 1.5px solid {t.accent};
+    background-color: {t.accent_tint};
+}}
+QAbstractSpinBox[state="highlight"] QLineEdit {{
+    background-color: {t.accent_tint};
 }}
 
 /* Checkbox Overridden & Error States */

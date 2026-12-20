@@ -44,6 +44,7 @@ class WidgetState(StrEnum):
     DEFAULT = "default"
     OVERRIDDEN = "overridden"
     ERROR = "error"
+    HIGHLIGHT = "highlight"
 
 
 class ButtonVariant(StrEnum):

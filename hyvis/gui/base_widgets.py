@@ -8,8 +8,8 @@ import html
 import re
 from collections.abc import Callable
 
-from PySide6.QtCore import QEasingCurve, QEvent, QObject, QPropertyAnimation, Qt, QTimer, Signal
-from PySide6.QtGui import QEnterEvent, QIcon, QPixmap, QWheelEvent
+from PySide6.QtCore import QEasingCurve, QEvent, QObject, QPoint, QPropertyAnimation, Qt, QTimer, QUrl, Signal
+from PySide6.QtGui import QDesktopServices, QEnterEvent, QIcon, QPixmap, QWheelEvent
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QAbstractSpinBox,
@@ -72,7 +72,7 @@ class Divider(QFrame):
 # region SemanticLabel
 
 _INLINE_CODE_SPLIT_RE = re.compile(r"(`[^`\n]+`)")
-_MD_LINK_RE = re.compile(r"\[([^\]]+)\]\((https?://[^\s)]+)\)")
+_MD_LINK_RE = re.compile(r"\[([^\]]+)\]\(((?:https?://[^\s)]+)|(?:setting:[a-zA-Z0-9_.]+))\)")
 _MD_BOLD_RE = re.compile(r"\*\*([^*]+)\*\*")
 _MD_ITALIC_RE = re.compile(r"(?<!\*)\*([^*]+)\*(?!\*)")
 
@@ -83,8 +83,20 @@ def _inline_markdown_to_html(
     code_bg: str,
     code_fg: str,
     link_fg: str,
+    setting_link_fg: str | None = None,
 ) -> str:
-    """Convert lightweight inline Markdown (`code`, **bold**, *italic*, [links](url)) to Qt RichText HTML."""
+    """Convert lightweight inline Markdown (`code`, **bold**, *italic*, [links](url|setting:...)) to Qt RichText HTML."""
+    internal_fg = setting_link_fg or link_fg
+
+    def _render_link(match: re.Match[str]) -> str:
+        label, href = match.group(1), match.group(2)
+        if href.startswith("setting:"):
+            return (
+                f'<a href="{href}" style="color: {internal_fg}; font-weight: 500; '
+                f'text-decoration: underline;">{label}</a>'
+            )
+        return f'<a href="{href}" style="color: {link_fg};">{label}</a>'
+
     parts: list[str] = []
     for segment in _INLINE_CODE_SPLIT_RE.split(text):
         if not segment:
@@ -101,10 +113,7 @@ def _inline_markdown_to_html(
             continue
 
         escaped = html.escape(segment)
-        escaped = _MD_LINK_RE.sub(
-            rf'<a href="\2" style="color: {link_fg};">\1</a>',
-            escaped,
-        )
+        escaped = _MD_LINK_RE.sub(_render_link, escaped)
         escaped = _MD_BOLD_RE.sub(r"<b>\1</b>", escaped)
         escaped = _MD_ITALIC_RE.sub(r"<i>\1</i>", escaped)
         escaped = escaped.replace("\n", "<br>")
@@ -128,6 +137,7 @@ class SemanticLabel(AutoRepolishMixin, ThemeSubscriberMixin, QLabel):
         super().__init__("", parent)
         self._markdown = markdown
         self._raw_text = text
+        self._role = role
 
         self.setWordWrap(word_wrap)
         if role is not None:
@@ -135,7 +145,9 @@ class SemanticLabel(AutoRepolishMixin, ThemeSubscriberMixin, QLabel):
 
         if markdown:
             self.setTextFormat(Qt.TextFormat.RichText)
-            self.setOpenExternalLinks(True)
+            self.setOpenExternalLinks(False)
+            self.setTextInteractionFlags(Qt.TextInteractionFlag.LinksAccessibleByMouse)
+            self.linkActivated.connect(self._on_link_activated)
 
         if text:
             self.setText(text)
@@ -154,13 +166,32 @@ class SemanticLabel(AutoRepolishMixin, ThemeSubscriberMixin, QLabel):
 
     def _render_markdown(self) -> None:
         t = self.tokens
+        role_colors = {
+            TextRole.SECONDARY: t.text_secondary,
+            TextRole.MUTED: t.text_muted,
+            TextRole.ACCENT: t.accent,
+            TextRole.SUCCESS: t.status_success,
+            TextRole.WARNING: t.status_warning,
+            TextRole.DANGER: t.status_danger,
+            TextRole.INFO: t.status_info,
+        }
         rendered = _inline_markdown_to_html(
             self._raw_text,
             code_bg=t.bg_control_hover,
             code_fg=t.text_primary,
             link_fg=t.status_info,
+            setting_link_fg=role_colors.get(self._role, t.text_primary),
         )
         super().setText(rendered)
+
+    def _on_link_activated(self, href: str) -> None:
+        if href.startswith("setting:"):
+            target = href.removeprefix("setting:").strip()
+            navigator = getattr(self.window(), "navigate_to_setting", None)
+            if callable(navigator):
+                navigator(target)
+            return
+        QDesktopServices.openUrl(QUrl(href))
 
 
 # endregion
@@ -620,6 +651,22 @@ class SmoothScrollDriver(QObject):
         self._anim.start()
         return True
 
+    def scroll_to_value(self, target: int) -> bool:
+        """Smoothly animate the scrollbar to an absolute value."""
+        vbar = self._scrollbar
+        if vbar.maximum() <= vbar.minimum():
+            return False
+        clamped = max(vbar.minimum(), min(int(target), vbar.maximum()))
+        current = vbar.value()
+        if clamped == current:
+            return False
+        self._target_value = float(clamped)
+        self._anim.stop()
+        self._anim.setStartValue(current)
+        self._anim.setEndValue(clamped)
+        self._anim.start()
+        return True
+
 
 # endregion
 
@@ -667,6 +714,21 @@ class SmoothScrollArea(QScrollArea):
         super().setWidget(widget)
         self._neutralize_child_wheel_focus(widget)
         self._update_dynamic_margin()
+
+    def smooth_scroll_to_widget(self, widget: QWidget, margin: int = 36) -> bool:
+        """Smoothly scroll so `widget` is comfortably visible inside the viewport."""
+        container = self.widget()
+        vp = self.viewport()
+        if container is None or vp is None or not container.isAncestorOf(widget):
+            return False
+        vbar = self.verticalScrollBar()
+        top_y = widget.mapTo(container, QPoint(0, 0)).y()
+        bottom_y = top_y + widget.height()
+        cur_y = vbar.value()
+        vp_h = vp.height()
+        if top_y >= cur_y + margin and bottom_y <= cur_y + vp_h - margin:
+            return False
+        return self._driver.scroll_to_value(top_y - margin)
 
     def showEvent(self, event) -> None:
         super().showEvent(event)

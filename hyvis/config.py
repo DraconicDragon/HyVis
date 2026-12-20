@@ -622,7 +622,7 @@ class OutputFilterConfig(StrictBaseModel):
             "An empty list [] allows no categories (useful if only allowing tags in 'include_tags')."
         ),
         json_schema_extra=field_meta(
-            hint="Only emit tags from these categories. Unchecked allows all. Checked + empty blocks all tags except **Include Tags**."
+            hint="Only emit tags from these categories. Unchecked allows all. Checked + empty blocks all tags except [Include Tags](setting:output_filter.include_tags)."
         ),
         examples=[["rating", "general", "character"]],
     )
@@ -638,7 +638,9 @@ class OutputFilterConfig(StrictBaseModel):
         json_schema_extra=field_meta(
             hint=(
                 "Keep these predicted tags even if their category is filtered out. Does **not** force-add tags; "
-                "thresholds, **Exclude Tags**, and any **Max Tags** / **Subset** limits set below still apply."
+                "thresholds, [Exclude Tags](setting:output_filter.exclude_tags), and any "
+                "[Max Tags Per Category](setting:output_filter.max_tags_per_category) / "
+                "[Joint Subset Limits](setting:output_filter.max_tags_per_subset) set below still apply."
             )
         ),
     )
@@ -651,7 +653,7 @@ class OutputFilterConfig(StrictBaseModel):
             "Matches exact tag names before replacements/prefixes (spaces and underscores are treated equivalently)."
         ),
         json_schema_extra=field_meta(
-            hint="Always drop these predicted tags, even if their category is allowed or listed in **Include Tags**."
+            hint="Always drop these predicted tags, even if their category is allowed or listed in [Include Tags](setting:output_filter.include_tags)."
         ),
     )
     category_thresholds: dict[str, CategoryThresholdConfig] = Field(
@@ -720,7 +722,7 @@ class OutputFilterConfig(StrictBaseModel):
             "Tags belonging to any 'max_tags_per_subset' group are excluded from category counts."
         ),
         json_schema_extra=field_meta(
-            hint="Cap emitted tags per category (highest scores kept). Tags in **Joint Subset Limits** are excluded from this count."
+            hint="Cap emitted tags per category (highest scores kept). Tags in [Joint Subset Limits](setting:output_filter.max_tags_per_subset) are excluded from this count."
         ),
         examples=[{"general": 15, "character": 5}],
     )
@@ -734,7 +736,7 @@ class OutputFilterConfig(StrictBaseModel):
             "If a tag appears in multiple subset groups, only the first group applies."
         ),
         json_schema_extra=field_meta(
-            hint="Cap emitted tags within a custom group (highest scores kept; excluded from category caps)."
+            hint="Cap emitted tags within a custom group (highest scores kept; excluded from [Max Tags Per Category](setting:output_filter.max_tags_per_category))."
         ),
     )
 

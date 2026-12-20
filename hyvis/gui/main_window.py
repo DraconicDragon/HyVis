@@ -44,7 +44,7 @@ from hyvis.config import (
     OutputFilterConfig,
     VideoConfig,
 )
-from hyvis.gui.base_widgets import AppButton, CopyButton, Divider, install_smooth_scroll
+from hyvis.gui.base_widgets import AppButton, CopyButton, Divider, SmoothScrollArea, install_smooth_scroll
 from hyvis.gui.devtools import DevToolsStrip
 from hyvis.gui.dialogs import (
     AboutDialog,
@@ -257,6 +257,7 @@ class MainWindow(ThemeSubscriberMixin, QMainWindow):
         self.dev_mode = dev_mode
         self.gui_settings: GuiSettings = get_gui_settings()
         self._highlighted_error_widgets: set[QWidget] = set()
+        self._flash_states: dict[QWidget, tuple[Any, QTimer]] = {}
         self._manual_connect_requested: bool = False
 
         self.setWindowTitle("HyVis Configurator")
@@ -847,10 +848,14 @@ class MainWindow(ThemeSubscriberMixin, QMainWindow):
         count = len(issues)
         self.issues_title.setText(f"Issues ({count})")
 
-        # 1. Clear previous error highlights
+        # 1. Clear previous error highlights and cancel active link flashes on them
         from hyvis.gui.schema_binding import set_widget_override_state
 
         for w in self._highlighted_error_widgets:
+            flash = self._flash_states.pop(w, None)
+            if flash is not None:
+                flash[1].stop()
+                flash[1].deleteLater()
             set_widget_override_state(w, is_overridden=False, is_error=False)
         self._highlighted_error_widgets.clear()
 
@@ -886,36 +891,130 @@ class MainWindow(ThemeSubscriberMixin, QMainWindow):
 
                     w = target_page.findChild(QWidget, issue.field_name)
                     if w:
+                        flash = self._flash_states.pop(w, None)
+                        if flash is not None:
+                            flash[1].stop()
+                            flash[1].deleteLater()
                         set_widget_override_state(w, is_overridden=False, is_error=True)
                         self._highlighted_error_widgets.add(w)
+
+    def navigate_to_setting(self, target_ref: str) -> None:
+        """Navigate to a 'section.field_name' setting, smooth-scroll to it, and flash an accent highlight."""
+        section, sep, field_name = target_ref.partition(".")
+        if not sep or not field_name or section not in _SIMPLE_ERROR_SECTIONS:
+            return
+        page_idx, _title, _cls = _SIMPLE_ERROR_SECTIONS[section]
+        same_page = self.sidebar.currentRow() == page_idx
+        if not same_page:
+            self.sidebar.setCurrentRow(page_idx)
+        target_page = self.pages[page_idx]
+        widget = target_page.findChild(QWidget, field_name)
+        if widget is None:
+            return
+
+        def _reveal() -> None:
+            self._scroll_to_widget(target_page, widget)
+            self._flash_widget_highlight(widget)
+
+        if same_page:
+            _reveal()
+        else:
+            QTimer.singleShot(0, _reveal)
+
+    def _scroll_to_widget(self, page: QWidget, widget: QWidget, margin: int = 36) -> None:
+        scroll = page.findChild(SmoothScrollArea)
+        if scroll is not None:
+            scroll.smooth_scroll_to_widget(widget, margin=margin)
+            return
+        fallback = page.findChild(QScrollArea)
+        if fallback is not None:
+            fallback.ensureWidgetVisible(widget, 50, margin)
+
+    def _flash_widget_highlight(self, widget: QWidget, duration_ms: int = 1400) -> None:
+        """Temporarily set WidgetState.HIGHLIGHT, then restore the widget's prior state."""
+        existing = self._flash_states.get(widget)
+        if existing is not None:
+            orig_state, old_timer = existing
+            old_timer.stop()
+            old_timer.deleteLater()
+        else:
+            orig_state = widget.property(ThemeProperty.STATE)
+
+        widget.setProperty(ThemeProperty.STATE, WidgetState.HIGHLIGHT)
+        style = widget.style()
+        if style:
+            style.unpolish(widget)
+            style.polish(widget)
+            widget.update()
+
+        timer = QTimer(self)
+        timer.setSingleShot(True)
+
+        def _restore() -> None:
+            saved = self._flash_states.pop(widget, None)
+            if saved is None:
+                return
+            restore_state = saved[0] if saved[0] is not None else WidgetState.DEFAULT
+            try:
+                widget.setProperty(ThemeProperty.STATE, restore_state)
+                w_style = widget.style()
+                if w_style:
+                    w_style.unpolish(widget)
+                    w_style.polish(widget)
+                    widget.update()
+            except RuntimeError:
+                pass
+            timer.deleteLater()
+
+        self._flash_states[widget] = (orig_state, timer)
+        timer.timeout.connect(_restore)
+        timer.start(duration_ms)
 
     def _on_issue_selected(self, item: QListWidgetItem) -> None:
         issue: ValidationIssue | None = item.data(Qt.ItemDataRole.UserRole)
         if not issue:
             return
 
+        if not (0 <= issue.page_index < len(self.pages)):
+            return
+
         # 1. Switch to target page
-        if 0 <= issue.page_index < len(self.pages):
+        same_page = self.sidebar.currentRow() == issue.page_index
+        if not same_page:
             self.sidebar.setCurrentRow(issue.page_index)
 
         # 2. Scope navigation
+        scope_changed = False
         if issue.page_index == PageIndex.FILTERS:
-            if issue.model_index is not None:
-                self.filters_page.set_scope_by_model_index(issue.model_index)
-            else:
-                self.filters_page.scope_combo.setCurrentIndex(0)
-        elif issue.page_index == PageIndex.MODELS and issue.model_index is not None:
+            target_scope = issue.model_index + 1 if issue.model_index is not None else 0
+            if self.filters_page.scope_combo.currentIndex() != target_scope:
+                scope_changed = True
+                if issue.model_index is not None:
+                    self.filters_page.set_scope_by_model_index(issue.model_index)
+                else:
+                    self.filters_page.scope_combo.setCurrentIndex(0)
+        elif (
+            issue.page_index == PageIndex.MODELS
+            and issue.model_index is not None
+            and self.models_page.model_list.currentRow() != issue.model_index
+        ):
+            scope_changed = True
             self.models_page.model_list.setCurrentRow(issue.model_index)
 
-        # 3. Focus & scroll to widget
-        if issue.field_name and 0 <= issue.page_index < len(self.pages):
+        # 3. Focus & smooth-scroll to widget
+        if issue.field_name:
             target_page = self.pages[issue.page_index]
             widget = target_page.findChild(QWidget, issue.field_name)
             if widget:
-                widget.setFocus()
-                scroll = target_page.findChild(QScrollArea)
-                if scroll:
-                    scroll.ensureWidgetVisible(widget, 50, 80)
+
+                def _reveal() -> None:
+                    widget.setFocus()
+                    self._scroll_to_widget(target_page, widget, margin=50)
+
+                if same_page and not scope_changed:
+                    _reveal()
+                else:
+                    QTimer.singleShot(0, _reveal)
 
     def _on_issues_context_menu(self, pos: QPoint) -> None:
         """Display right-click context menu to copy issue details."""
