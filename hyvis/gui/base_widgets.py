@@ -92,8 +92,11 @@ def _inline_markdown_to_html(
         if segment.startswith("`") and segment.endswith("`") and len(segment) >= 2:
             escaped_code = html.escape(segment[1:-1])
             parts.append(
-                f'<code style="background-color: {code_bg}; color: {code_fg}; '
-                f'font-family: monospace;">&nbsp;{escaped_code}&nbsp;</code>'
+                f'<span style="background-color: {code_bg};">'
+                f'<span style="font-size: 3px;">&nbsp;</span>'
+                f'<code style="color: {code_fg}; font-family: monospace;">{escaped_code}</code>'
+                f'<span style="font-size: 3px;">&nbsp;</span>'
+                f"</span>"
             )
             continue
 
