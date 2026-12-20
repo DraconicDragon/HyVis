@@ -35,47 +35,76 @@ QSplitter::handle:vertical {
 # region Custom Scrollbars
 
 
-def _build_scrollbars(t: ThemeTokens) -> str:
+def _scrollbar_rules(
+    t: ThemeTokens,
+    *,
+    selector: str,
+    vertical_margin: str,
+    horizontal_margin: str,
+    radius: int,
+) -> str:
     return f"""
-/* Custom Scrollbars */
-QScrollBar:vertical {{
+{selector}:vertical {{
     background: {t.scrollbar_rail};
     width: 8px;
-    margin: 6px 0px 6px 0px;
-    border-radius: {t.radius_sm}px;
+    margin: {vertical_margin};
+    border-radius: {radius}px;
 }}
-QScrollBar::handle:vertical {{
+{selector}::handle:vertical {{
     background: {t.scrollbar_thumb};
     min-height: 28px;
-    border-radius: {t.radius_sm}px;
+    border-radius: {radius}px;
 }}
-QScrollBar::handle:vertical:hover {{
+{selector}::handle:vertical:hover {{
     background: {t.scrollbar_thumb_hover};
 }}
-QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{
+{selector}::add-line:vertical, {selector}::sub-line:vertical {{
     height: 0px;
     width: 0px;
 }}
 
-QScrollBar:horizontal {{
+{selector}:horizontal {{
     background: {t.scrollbar_rail};
     height: 8px;
-    margin: 0px 6px 0px 6px;
-    border-radius: {t.radius_sm}px;
+    margin: {horizontal_margin};
+    border-radius: {radius}px;
 }}
-QScrollBar::handle:horizontal {{
+{selector}::handle:horizontal {{
     background: {t.scrollbar_thumb};
     min-width: 28px;
-    border-radius: {t.radius_sm}px;
+    border-radius: {radius}px;
 }}
-QScrollBar::handle:horizontal:hover {{
+{selector}::handle:horizontal:hover {{
     background: {t.scrollbar_thumb_hover};
 }}
-QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal {{
+{selector}::add-line:horizontal, {selector}::sub-line:horizontal {{
     height: 0px;
     width: 0px;
 }}
 """
+
+
+def _build_scrollbars(t: ThemeTokens) -> str:
+    return "\n".join(
+        [
+            "/* More square-y, flush-end scrollbars */",
+            _scrollbar_rules(
+                t,
+                selector="QScrollBar",
+                vertical_margin="0px",
+                horizontal_margin="0px 6px 0px 6px",
+                radius=2,
+            ),
+            "/* Rounded, spaced scrollbars for SmoothScrollArea */",
+            _scrollbar_rules(
+                t,
+                selector='QScrollBar[smoothScrollStyle="rounded"]',
+                vertical_margin="6px 0px 6px 0px",
+                horizontal_margin="0px 6px 0px 6px",
+                radius=t.radius_sm,
+            ),
+        ]
+    )
 
 
 # endregion
@@ -440,6 +469,7 @@ QListWidget#issues_list::item:selected {{
     color: {t.text_primary};
 }}
 
+/* This needs to be ghost type button, and danger ghost needs to be danger_outlined instead, we should also then make error into a property so that it can be switched around easier? idk this doesnt inhereit from other appbutton qss*/
 /* Bottom Status Button */
 AppButton#status_btn {{
     background-color: transparent;

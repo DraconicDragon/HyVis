@@ -7,6 +7,7 @@ from __future__ import annotations
 import html
 import re
 from collections.abc import Callable
+from typing import Literal
 
 from PySide6.QtCore import QEasingCurve, QEvent, QObject, QPoint, QPropertyAnimation, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QDesktopServices, QEnterEvent, QIcon, QPixmap, QWheelEvent
@@ -683,6 +684,7 @@ class SmoothScrollArea(QScrollArea):
     Margin configuration:
       - scroll_margin: Right margin applied when scrollbar is active (or (visible, hidden) tuple).
       - base_margin: Right margin applied when scrollbar is inactive/hidden (defaults to 0).
+      - scrollbar_style: "rounded" keeps the spaced, rounded style; "flush" uses square ends.
     """
 
     def __init__(
@@ -691,8 +693,16 @@ class SmoothScrollArea(QScrollArea):
         *,
         scroll_margin: int | tuple[int, int] | None = None,
         base_margin: int = 0,
+        scrollbar_style: Literal["rounded", "flush"] = "rounded",
     ) -> None:
         super().__init__(parent)
+        if scrollbar_style not in ("rounded", "flush"):
+            raise ValueError("scrollbar_style must be 'rounded' or 'flush'")
+        for scrollbar in (self.verticalScrollBar(), self.horizontalScrollBar()):
+            scrollbar.setProperty("smoothScrollStyle", scrollbar_style)
+            scrollbar.style().unpolish(scrollbar)
+            scrollbar.style().polish(scrollbar)
+
         if isinstance(scroll_margin, tuple):
             self._scroll_margin: int | None = scroll_margin[0]
             self._base_margin: int = scroll_margin[1]
