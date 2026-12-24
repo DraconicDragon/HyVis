@@ -155,6 +155,7 @@ class ModelsPage(BaseConfigPage):
     """Configuration page for [[inference.models]]."""
 
     request_filter_scope = Signal(int)
+    request_tryout = Signal(int)
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -407,6 +408,17 @@ class ModelsPage(BaseConfigPage):
         self.view_tags_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.view_tags_btn.clicked.connect(self._on_view_tags)
         action_row.addWidget(self.view_tags_btn)
+
+        self.tryout_btn = AppButton(
+            "Tryout...",
+            variant=ButtonVariant.DEFAULT,
+            size=ButtonSize.SM,
+            parent=self.files_container,
+        )
+        self.tryout_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.tryout_btn.setToolTip("Open the Model Tryout & Filter Sandbox window for this model.")
+        self.tryout_btn.clicked.connect(self._on_tryout_clicked)
+        action_row.addWidget(self.tryout_btn)
 
         self.open_folder_btn = AppButton(
             "Open Folder",
@@ -1651,3 +1663,7 @@ class ModelsPage(BaseConfigPage):
     def _on_edit_filter_clicked(self) -> None:
         if self._current_index >= 0:
             self.request_filter_scope.emit(self._current_index)
+
+    def _on_tryout_clicked(self) -> None:
+        if self._current_index >= 0:
+            self.request_tryout.emit(self._current_index)

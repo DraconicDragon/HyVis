@@ -78,6 +78,7 @@ from hyvis.gui.theme import (
     WidgetState,
     make_icon,
 )
+from hyvis.gui.tools import ModelTryoutDialog
 
 
 class PageIndex(IntEnum):
@@ -259,6 +260,7 @@ class MainWindow(ThemeSubscriberMixin, QMainWindow):
         self._highlighted_error_widgets: set[QWidget] = set()
         self._flash_states: dict[QWidget, tuple[Any, QTimer]] = {}
         self._manual_connect_requested: bool = False
+        self._tryout_dialog: ModelTryoutDialog | None = None
 
         self.setWindowTitle("HyVis Configurator")
         self.setMinimumSize(540, 374)
@@ -358,6 +360,13 @@ class MainWindow(ThemeSubscriberMixin, QMainWindow):
         pref_action.triggered.connect(self._on_preferences)
         edit_menu.addAction(pref_action)
         self._menu_icon_actions.append((pref_action, AppIcon.PREFERENCES))
+
+        # --- Tools Menu ---
+        tools_menu = menu_bar.addMenu("&Tools")
+
+        tryout_action = QAction("Model &Tryout...", self)
+        tryout_action.triggered.connect(lambda: self._open_tryout_dialog(None))
+        tools_menu.addAction(tryout_action)
 
         # --- Help Menu ---
         help_menu = menu_bar.addMenu("&Help")
@@ -649,6 +658,7 @@ class MainWindow(ThemeSubscriberMixin, QMainWindow):
     def _setup_page_signals(self) -> None:
         """Connect cross-page and modification signals for the current page set."""
         self.models_page.request_filter_scope.connect(self._on_request_filter_scope)
+        self.models_page.request_tryout.connect(self._open_tryout_dialog)
         self.models_page.changed.connect(lambda: self.filters_page.sync_models(self.models_page._models_data))
         self.filters_page.changed.connect(
             lambda: self.models_page.update_filter_overrides(self.filters_page._models_data)
@@ -777,6 +787,33 @@ class MainWindow(ThemeSubscriberMixin, QMainWindow):
             page.apply_to_dict(data)
         return data
 
+    def _get_live_config_snapshot(self) -> AppConfig:
+        from hyvis.config import construct_lenient
+
+        data = self._gather_config_dict()
+        try:
+            return AppConfig.model_validate(data)
+        except ValidationError:
+            return construct_lenient(AppConfig, data)
+
+    def _open_tryout_dialog(self, model_index: int | None = None) -> None:
+        target_idx = model_index if model_index is not None else max(0, self.models_page._current_index)
+        if self._tryout_dialog is not None:
+            if model_index is not None:
+                self._tryout_dialog.select_model_index(target_idx)
+            self._tryout_dialog.raise_()
+            self._tryout_dialog.activateWindow()
+            return
+
+        dlg = ModelTryoutDialog(
+            config_provider=self._get_live_config_snapshot,
+            initial_model_index=target_idx,
+            parent=self,
+        )
+        self._tryout_dialog = dlg
+        dlg.finished.connect(lambda _res: setattr(self, "_tryout_dialog", None))
+        dlg.show()
+
     def _on_request_filter_scope(self, model_index: int) -> None:
         """Navigate to the Output & Filters page and select the requested model scope."""
         self.sidebar.setCurrentRow(PageIndex.FILTERS)
@@ -794,6 +831,9 @@ class MainWindow(ThemeSubscriberMixin, QMainWindow):
     def _on_page_modified(self) -> None:
         issues = self._run_validation()
         self._update_validation_issues(issues)
+
+        if self._tryout_dialog is not None:
+            self._tryout_dialog.notify_config_changed()
 
         # Debounced autosave to session.tmp.toml strictly when valid and dirty
         if self.state.is_dirty:
@@ -1321,8 +1361,12 @@ class MainWindow(ThemeSubscriberMixin, QMainWindow):
     def closeEvent(self, event) -> None:
         if self.state.is_dirty:
             if self._prompt_unsaved_changes(allow_discard=True):
+                if self._tryout_dialog is not None:
+                    self._tryout_dialog.close()
                 event.accept()
             else:
                 event.ignore()
         else:
+            if self._tryout_dialog is not None:
+                self._tryout_dialog.close()
             event.accept()
