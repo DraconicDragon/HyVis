@@ -9,8 +9,20 @@ import re
 from collections.abc import Callable
 from typing import Literal
 
-from PySide6.QtCore import QEasingCurve, QEvent, QObject, QPoint, QPropertyAnimation, Qt, QTimer, QUrl, Signal
-from PySide6.QtGui import QDesktopServices, QEnterEvent, QIcon, QPixmap, QWheelEvent
+from PySide6.QtCore import (
+    QEasingCurve,
+    QEvent,
+    QObject,
+    QParallelAnimationGroup,
+    QPoint,
+    QPropertyAnimation,
+    QRect,
+    Qt,
+    QTimer,
+    QUrl,
+    Signal,
+)
+from PySide6.QtGui import QColor, QDesktopServices, QEnterEvent, QIcon, QMouseEvent, QPixmap, QWheelEvent
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QAbstractSpinBox,
@@ -18,13 +30,18 @@ from PySide6.QtWidgets import (
     QComboBox,
     QDoubleSpinBox,
     QFrame,
+    QGraphicsDropShadowEffect,
+    QGraphicsOpacityEffect,
+    QHBoxLayout,
     QLabel,
+    QLayout,
     QPushButton,
     QScrollArea,
     QScrollBar,
     QStyle,
     QTableWidget,
     QTextEdit,
+    QVBoxLayout,
     QWidget,
 )
 
@@ -880,6 +897,255 @@ def install_smooth_scroll(view: QAbstractItemView) -> SmoothItemScrollFilter:
     filt = SmoothItemScrollFilter(view)
     view._smooth_scroll_filter = filt  # ty:ignore[unresolved-attribute]
     return filt
+
+
+# endregion
+
+
+
+# region OverlayDrawer
+
+
+class _OverlayDrawerFrame(QFrame):
+    """Opaque overlay panel that consumes mouse clicks so they never leak underneath."""
+
+    def mousePressEvent(self, event: QMouseEvent) -> None:
+        event.accept()
+
+    def mouseReleaseEvent(self, event: QMouseEvent) -> None:
+        event.accept()
+
+    def mouseDoubleClickEvent(self, event: QMouseEvent) -> None:
+        event.accept()
+
+
+class OverlayDrawer(ThemeSubscriberMixin, QWidget):
+    """
+    Animated top-down flyout drawer with drop shadow, parent resize tracking,
+    and click-outside dismissal.
+    """
+
+    expandedChanged = Signal(bool)
+
+    def __init__(
+        self,
+        host: QWidget,
+        *,
+        title: str = "",
+        expanded: bool = False,
+        min_width: int = 540,
+        max_width: int = 680,
+        width_ratio: float = 0.60,
+        parent: QWidget | None = None,
+    ) -> None:
+        super().__init__(parent or host)
+        self._host = host
+        self._min_width = min_width
+        self._max_width = max_width
+        self._width_ratio = width_ratio
+        self._expanded = expanded
+        self._protected_widgets: list[QWidget] = []
+
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(12, 10, 20, 24)
+        outer.setSpacing(0)
+
+        self._frame = _OverlayDrawerFrame(self)
+        self._frame.setObjectName("overlay_drawer_frame")
+        self._frame.setFrameShape(QFrame.Shape.StyledPanel)
+        self._frame.setAutoFillBackground(True)
+
+        self._shadow = QGraphicsDropShadowEffect(self._frame)
+        self._shadow.setBlurRadius(24)
+        self._shadow.setOffset(0, 4)
+        self._frame.setGraphicsEffect(self._shadow)
+        outer.addWidget(self._frame)
+
+        frame_layout = QVBoxLayout(self._frame)
+        frame_layout.setContentsMargins(14, 12, 14, 12)
+        frame_layout.setSpacing(10)
+
+        if title:
+            header = QHBoxLayout()
+            header.setContentsMargins(0, 0, 0, 0)
+            header.setSpacing(8)
+            header.addWidget(QLabel(f"<b>{title}</b>", self._frame))
+            header.addStretch(1)
+
+            self.close_btn = AppButton(
+                icon=AppIcon.CLOSE,
+                variant=ButtonVariant.GHOST,
+                size=ButtonSize.XS,
+                parent=self._frame,
+            )
+            self.close_btn.setToolTip("Collapse drawer (or click outside)")
+            self.close_btn.clicked.connect(lambda: self.setExpanded(False))
+            header.addWidget(self.close_btn)
+            frame_layout.addLayout(header)
+            frame_layout.addWidget(Divider(self._frame))
+
+        self._content_host = QWidget(self._frame)
+        self._content_host_layout = QVBoxLayout(self._content_host)
+        self._content_host_layout.setContentsMargins(0, 0, 0, 0)
+        self._content_host_layout.setSpacing(0)
+        frame_layout.addWidget(self._content_host)
+
+        self._slide_anim = QPropertyAnimation(self, b"geometry", self)
+        self._slide_anim.setDuration(120)
+        self._slide_anim.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self._fade_anim = QPropertyAnimation(self)
+        self._fade_anim.setDuration(120)
+        self._fade_anim.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self._anim_group = QParallelAnimationGroup(self)
+        self._anim_group.addAnimation(self._slide_anim)
+        self._anim_group.addAnimation(self._fade_anim)
+        self._anim_group.finished.connect(self._on_anim_finished)
+        self._opacity_effect: QGraphicsOpacityEffect | None = None
+
+        self._host.installEventFilter(self)
+        app = QApplication.instance()
+        if app is not None:
+            app.installEventFilter(self)
+
+        self.refresh_theme()
+        self.raise_()
+        QTimer.singleShot(0, self.reposition)
+
+    def setContentLayout(self, layout: QLayout) -> None:
+        """Set the inner content layout displayed inside the drawer."""
+        while (item := self._content_host_layout.takeAt(0)) is not None:
+            w = item.widget()
+            if w is not None:
+                w.setParent(None)
+        self._content_host_layout.addLayout(layout)
+
+    def frame(self) -> QFrame:
+        """Return the inner styled drawer frame for parenting child widgets."""
+        return self._frame
+
+    def set_protected_widgets(self, widgets: list[QWidget]) -> None:
+        """Widgets whose clicks should not auto-dismiss the open drawer."""
+        self._protected_widgets = list(widgets)
+
+    def isExpanded(self) -> bool:
+        return self._expanded
+
+    def toggle(self) -> None:
+        self.setExpanded(not self._expanded)
+
+    def _target_rect(self, expanded: bool) -> QRect:
+        bw = max(1, self._host.width())
+        bh = max(1, self._host.height())
+        pad_l, pad_t, pad_r, pad_b = 12, 10, 20, 24
+        card_w = min(self._max_width, max(self._min_width, int(bw * self._width_ratio)), max(320, bw - pad_l - pad_r))
+        card_h = min(max(120, self._frame.sizeHint().height()), max(120, bh - pad_t - pad_b))
+        total_w = card_w + pad_l + pad_r
+        total_h = min(bh, card_h + pad_t + pad_b)
+        y = 0 if expanded else -total_h
+        return QRect(0, y, total_w, total_h)
+
+    def reposition(self) -> None:
+        if self._anim_group.state() == QParallelAnimationGroup.State.Running:
+            return
+        self.setGeometry(self._target_rect(self._expanded))
+        self.setVisible(self._expanded)
+        if self._expanded:
+            self.raise_()
+
+    def setExpanded(self, expanded: bool, *, animate: bool = True) -> None:
+        if self._expanded == expanded:
+            return
+        self._expanded = expanded
+        self.expandedChanged.emit(expanded)
+
+        self._anim_group.stop()
+        open_rect = self._target_rect(True)
+
+        if not animate or not self._host.isVisible():
+            if self._opacity_effect is not None:
+                self._opacity_effect.setEnabled(False)
+            self._shadow.setEnabled(True)
+            self.setGeometry(open_rect if expanded else self._target_rect(False))
+            self.setVisible(expanded)
+            if expanded:
+                self.raise_()
+            return
+
+        subtle_closed = QRect(open_rect.x(), open_rect.y() - 8, open_rect.width(), open_rect.height())
+        self._shadow.setEnabled(False)
+        eff = self._opacity_effect
+        if eff is None:
+            eff = QGraphicsOpacityEffect(self)
+            self.setGraphicsEffect(eff)
+            self._opacity_effect = eff
+
+        eff.setEnabled(True)
+        self._fade_anim.setTargetObject(eff)
+        self._fade_anim.setPropertyName(b"opacity")
+
+        if expanded:
+            eff.setOpacity(0.0)
+            self.setGeometry(subtle_closed)
+            self.setVisible(True)
+            self.raise_()
+            self._slide_anim.setStartValue(subtle_closed)
+            self._slide_anim.setEndValue(open_rect)
+            self._fade_anim.setStartValue(0.0)
+            self._fade_anim.setEndValue(1.0)
+        else:
+            eff.setOpacity(1.0)
+            self._slide_anim.setStartValue(self.geometry())
+            self._slide_anim.setEndValue(subtle_closed)
+            self._fade_anim.setStartValue(1.0)
+            self._fade_anim.setEndValue(0.0)
+
+        self._anim_group.start()
+
+    def _on_anim_finished(self) -> None:
+        if self._opacity_effect is not None:
+            self._opacity_effect.setEnabled(False)
+        self._shadow.setEnabled(True)
+        if not self._expanded:
+            self.setVisible(False)
+
+    def refresh_theme(self) -> None:
+        t = self.tokens
+        self._frame.setStyleSheet(
+            f"QFrame#overlay_drawer_frame {{ background-color: {t.bg_surface}; "
+            f"border: 1px solid {t.border_default}; border-radius: {t.radius_lg}px; }}"
+        )
+        self._shadow.setColor(QColor(0, 0, 0, 120 if t.is_dark else 55))
+
+    def eventFilter(self, obj: QObject, event: QEvent) -> bool:
+        if obj is self._host and event.type() in (QEvent.Type.Resize, QEvent.Type.Show):
+            self.reposition()
+            return False
+
+        if (
+            self._expanded
+            and self._frame.isVisible()
+            and event.type() == QEvent.Type.MouseButtonPress
+            and isinstance(event, QMouseEvent)
+            and isinstance(obj, QWidget)
+            and QApplication.activePopupWidget() is None
+            and QApplication.activeModalWidget() is None
+            and obj.window() is self.window()
+        ):
+            global_pt = event.globalPosition().toPoint()
+            local_pt = self._frame.mapFromGlobal(global_pt)
+            if self._frame.rect().contains(local_pt):
+                return super().eventFilter(obj, event)
+            if not any(obj is p or p.isAncestorOf(obj) for p in (self._frame, *self._protected_widgets)):
+                self.setExpanded(False)
+        return super().eventFilter(obj, event)
+
+    def shutdown(self) -> None:
+        self._anim_group.stop()
+        self._host.removeEventFilter(self)
+        app = QApplication.instance()
+        if app is not None:
+            app.removeEventFilter(self)
 
 
 # endregion

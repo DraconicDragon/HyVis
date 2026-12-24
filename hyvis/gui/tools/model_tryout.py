@@ -14,20 +14,14 @@ from enum import Enum
 from pathlib import Path
 from typing import Any, Literal
 
-from PIL import Image, ImageOps, UnidentifiedImageError
+from PIL import Image, UnidentifiedImageError
 from PySide6.QtCore import (
     QAbstractTableModel,
-    QEasingCurve,
     QEvent,
     QModelIndex,
     QObject,
-    QParallelAnimationGroup,
     QPersistentModelIndex,
     QPoint,
-    QPointF,
-    QPropertyAnimation,
-    QRect,
-    QRectF,
     QRunnable,
     QSortFilterProxyModel,
     Qt,
@@ -35,7 +29,7 @@ from PySide6.QtCore import (
     QTimer,
     Signal,
 )
-from PySide6.QtGui import QColor, QDragEnterEvent, QDropEvent, QImage, QMouseEvent, QPainter, QPixmap, QWheelEvent
+from PySide6.QtGui import QColor, QDragEnterEvent, QDropEvent, QMouseEvent, QPixmap
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
@@ -44,9 +38,6 @@ from PySide6.QtWidgets import (
     QDialog,
     QFileDialog,
     QFormLayout,
-    QFrame,
-    QGraphicsDropShadowEffect,
-    QGraphicsOpacityEffect,
     QHBoxLayout,
     QHeaderView,
     QLabel,
@@ -67,13 +58,14 @@ from hyvis.gui.base_widgets import (
     AppButton,
     Divider,
     FloatSpinBox,
+    OverlayDrawer,
     SemanticLabel,
     install_smooth_scroll,
 )
 from hyvis.gui.dialogs import AppMessageDialog
 from hyvis.gui.schema_binding import set_combo_value
 from hyvis.gui.theme import AppIcon, ButtonSize, ButtonVariant, TextRole, ThemeProperty, ThemeSubscriberMixin
-from hyvis.gui.widgets import PathPickerWidget, SectionCard
+from hyvis.gui.widgets import MediaViewer, PathPickerWidget, SectionCard, load_preview_pixmap
 from hyvis.tag_filter import build_transform_pipeline, compile_output_filter, extract_tags, resolve_effective_thresholds
 
 logger = logging.getLogger(__name__)
@@ -139,45 +131,6 @@ def _format_bytes(num_bytes: int) -> str:
     if num_bytes < 1024**3:
         return f"{num_bytes / (1024**2):.1f} MB"
     return f"{num_bytes / (1024**3):.2f} GB"
-
-
-def _pil_to_qpixmap(img: Image.Image) -> QPixmap:
-    rgba = img if img.mode == "RGBA" else img.convert("RGBA")
-    qimg = QImage(
-        rgba.tobytes("raw", "RGBA"),
-        rgba.width,
-        rgba.height,
-        rgba.width * 4,
-        QImage.Format.Format_RGBA8888,
-    ).copy()
-    return QPixmap.fromImage(qimg)
-
-
-def _load_preview_pixmap(path: Path, *, max_side: int = 4096) -> tuple[tuple[QPixmap, ...], int, int, str, bool]:
-    """Decode image via Pillow (+ JXL/HEIF plugins) and build a Lanczos mipmap pyramid for sharp downscaling."""
-    from hyvis.video.extractor import _ensure_pillow_plugins
-
-    _ensure_pillow_plugins()
-    with Image.open(path) as img:
-        orig_w, orig_h = img.size
-        fmt = str(img.format or path.suffix.lstrip(".") or "image").upper()
-        is_anim = bool(getattr(img, "is_animated", False)) or int(getattr(img, "n_frames", 1)) > 1
-        upright = ImageOps.exif_transpose(img)
-        if max(upright.size) > max_side:
-            upright = upright.copy()
-            upright.thumbnail((max_side, max_side), Image.Resampling.LANCZOS)
-        if upright.mode != "RGBA":
-            upright = upright.convert("RGBA")
-
-        mips: list[QPixmap] = [_pil_to_qpixmap(upright)]
-        cur = upright
-        while max(cur.size) > 384:
-            nw = max(1, cur.width // 2)
-            nh = max(1, cur.height // 2)
-            cur = cur.resize((nw, nh), Image.Resampling.LANCZOS)
-            mips.append(_pil_to_qpixmap(cur))
-
-        return tuple(mips), orig_w, orig_h, fmt, is_anim
 
 
 def _slice_raw_result(raw_result: TagResult, min_score: float) -> TagResult:
@@ -560,19 +513,6 @@ class TryoutResultsProxyModel(QSortFilterProxyModel):
         )
 
 
-class _DrawerFrame(QFrame):
-    """Opaque overlay panel that consumes mouse clicks so they never bubble out or leak underneath."""
-
-    def mousePressEvent(self, event: QMouseEvent) -> None:
-        event.accept()
-
-    def mouseReleaseEvent(self, event: QMouseEvent) -> None:
-        event.accept()
-
-    def mouseDoubleClickEvent(self, event: QMouseEvent) -> None:
-        event.accept()
-
-
 class _TopBarDragFilter(QObject):
     """Enables native window dragging from empty areas or labels on the top bar."""
 
@@ -591,208 +531,6 @@ class _TopBarDragFilter(QObject):
             if win_handle and win_handle.startSystemMove():
                 return True
         return super().eventFilter(obj, event)
-
-
-class _ImagePreviewBox(QFrame):
-    """Smooth zoom/pan image viewer with Lanczos mipmaps, cursor wheel zoom, drag pan, and double-click Fit/100%."""
-
-    files_dropped = Signal(list)
-    zoom_changed = Signal(int)
-
-    def __init__(self, parent: QWidget | None = None) -> None:
-        super().__init__(parent)
-        self.setAcceptDrops(True)
-        self.setFrameShape(QFrame.Shape.StyledPanel)
-        self.setMinimumSize(220, 220)
-        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
-
-        self._mips: tuple[QPixmap, ...] = ()
-        self._img_w: int = 0
-        self._img_h: int = 0
-        self._scale: float = 1.0
-        self._pan_x: float = 0.0
-        self._pan_y: float = 0.0
-        self._dragging: bool = False
-        self._drag_start = QPointF()
-
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(12, 12, 12, 12)
-        self._placeholder_label = SemanticLabel(
-            'Drop image(s) here or click "Add Images..."',
-            role=TextRole.MUTED,
-            parent=self,
-        )
-        self._placeholder_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        layout.addWidget(self._placeholder_label, stretch=1)
-
-    def set_mips(self, mips: tuple[QPixmap, ...], placeholder: str = "") -> None:
-        self._mips = mips
-        self._dragging = False
-        if not mips or mips[0].isNull():
-            self._mips = ()
-            self._img_w = 0
-            self._img_h = 0
-            self._scale = 1.0
-            self._pan_x = 0.0
-            self._pan_y = 0.0
-            self._placeholder_label.setText(placeholder or 'Drop image(s) here or click "Add Images..."')
-            self._placeholder_label.setVisible(True)
-            self.unsetCursor()
-        else:
-            self._img_w = mips[0].width()
-            self._img_h = mips[0].height()
-            self._scale = 1.0
-            self._pan_x = 0.0
-            self._pan_y = 0.0
-            self._placeholder_label.setVisible(False)
-            self.setCursor(Qt.CursorShape.OpenHandCursor)
-        self.update()
-        self.zoom_changed.emit(self.zoom_percent())
-
-    def _base_box(self) -> tuple[float, float, float]:
-        if not self._mips or self._img_w <= 0 or self._img_h <= 0:
-            return 0.0, 0.0, 1.0
-        sw = max(1.0, float(self.width() - 8))
-        sh = max(1.0, float(self.height() - 8))
-        fit = min(sw / self._img_w, sh / self._img_h, 1.0)
-        return self._img_w * fit, self._img_h * fit, fit
-
-    def _select_mip(self, draw_w: float, draw_h: float) -> QPixmap:
-        dpr = max(1.0, float(self.devicePixelRatioF()))
-        need_w = draw_w * dpr
-        need_h = draw_h * dpr
-        for mip in reversed(self._mips):
-            if mip.width() >= need_w and mip.height() >= need_h:
-                return mip
-        return self._mips[0]
-
-    def zoom_percent(self) -> int:
-        if not self._mips:
-            return 100
-        _, _, fit = self._base_box()
-        return round(self._scale * fit * 100)
-
-    def reset_fit(self) -> None:
-        self._scale = 1.0
-        self._pan_x = 0.0
-        self._pan_y = 0.0
-        self.update()
-        self.zoom_changed.emit(self.zoom_percent())
-
-    def set_actual_size(self) -> None:
-        _, _, fit = self._base_box()
-        if fit <= 0.0:
-            return
-        self._scale = min(20.0, max(1.0, 1.0 / fit)) if fit < 0.99 else 2.0
-        self._pan_x = 0.0
-        self._pan_y = 0.0
-        self.update()
-        self.zoom_changed.emit(self.zoom_percent())
-
-    def paintEvent(self, event: Any) -> None:
-        super().paintEvent(event)
-        if not self._mips:
-            return
-        base_w, base_h, _ = self._base_box()
-        if base_w <= 0.0 or base_h <= 0.0:
-            return
-
-        draw_w = base_w * self._scale
-        draw_h = base_h * self._scale
-        cx = (self.width() / 2.0) + self._pan_x
-        cy = (self.height() / 2.0) + self._pan_y
-        target = QRectF(cx - (draw_w / 2.0), cy - (draw_h / 2.0), draw_w, draw_h)
-        pix = self._select_mip(draw_w, draw_h)
-
-        painter = QPainter(self)
-        painter.setClipRect(self.rect().adjusted(2, 2, -2, -2))
-        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
-        painter.drawPixmap(target, pix, QRectF(pix.rect()))
-
-    def resizeEvent(self, event: Any) -> None:
-        super().resizeEvent(event)
-        if self._mips:
-            self.update()
-            self.zoom_changed.emit(self.zoom_percent())
-
-    def wheelEvent(self, event: QWheelEvent) -> None:
-        if not self._mips:
-            super().wheelEvent(event)
-            return
-        delta = event.angleDelta().y()
-        if delta == 0:
-            return
-        event.accept()
-
-        cursor_x = event.position().x() - (self.width() / 2.0)
-        cursor_y = event.position().y() - (self.height() / 2.0)
-
-        old_scale = self._scale
-        factor = 1.16 ** (delta / 120.0)
-        next_scale = min(20.0, max(0.2, old_scale * factor))
-        ratio = next_scale / old_scale
-
-        self._pan_x = cursor_x - (cursor_x - self._pan_x) * ratio
-        self._pan_y = cursor_y - (cursor_y - self._pan_y) * ratio
-        self._scale = next_scale
-        self.update()
-        self.zoom_changed.emit(self.zoom_percent())
-
-    def mousePressEvent(self, event: QMouseEvent) -> None:
-        if self._mips and event.button() == Qt.MouseButton.LeftButton:
-            self._dragging = True
-            self._drag_start = event.position() - QPointF(self._pan_x, self._pan_y)
-            self.setCursor(Qt.CursorShape.ClosedHandCursor)
-            event.accept()
-            return
-        super().mousePressEvent(event)
-
-    def mouseMoveEvent(self, event: QMouseEvent) -> None:
-        if self._dragging:
-            delta = event.position() - self._drag_start
-            self._pan_x = delta.x()
-            self._pan_y = delta.y()
-            self.update()
-            event.accept()
-            return
-        super().mouseMoveEvent(event)
-
-    def mouseReleaseEvent(self, event: QMouseEvent) -> None:
-        if self._dragging and event.button() == Qt.MouseButton.LeftButton:
-            self._dragging = False
-            self.setCursor(Qt.CursorShape.OpenHandCursor if self._mips else Qt.CursorShape.ArrowCursor)
-            event.accept()
-            return
-        super().mouseReleaseEvent(event)
-
-    def mouseDoubleClickEvent(self, event: QMouseEvent) -> None:
-        if self._mips and event.button() == Qt.MouseButton.LeftButton:
-            if abs(self._scale - 1.0) < 0.05:
-                self.set_actual_size()
-            else:
-                self.reset_fit()
-            event.accept()
-            return
-        super().mouseDoubleClickEvent(event)
-
-    def dragEnterEvent(self, event: QDragEnterEvent) -> None:
-        mime = event.mimeData()
-        if mime and mime.hasUrls() and any(u.isLocalFile() for u in mime.urls()):
-            event.acceptProposedAction()
-        else:
-            event.ignore()
-
-    def dropEvent(self, event: QDropEvent) -> None:
-        mime = event.mimeData()
-        if not mime or not mime.hasUrls():
-            event.ignore()
-            return
-        paths = [Path(u.toLocalFile()) for u in mime.urls() if u.isLocalFile()]
-        if paths:
-            self.files_dropped.emit(paths)
-            event.acceptProposedAction()
-        else:
-            event.ignore()
 
 
 # endregion
@@ -828,19 +566,6 @@ class ModelTryoutWidget(ThemeSubscriberMixin, QWidget):
         self._raw_cache: dict[tuple[str, ModelKey], _CachedInference] = {}
         self._pixmap_cache: dict[str, tuple[tuple[QPixmap, ...], int, int, str, bool]] = {}
 
-        self._drawer_expanded: bool = True
-        self._drawer_slide_anim = QPropertyAnimation(self)
-        self._drawer_slide_anim.setDuration(120)
-        self._drawer_slide_anim.setEasingCurve(QEasingCurve.Type.OutCubic)
-        self._drawer_fade_anim = QPropertyAnimation(self)
-        self._drawer_fade_anim.setDuration(120)
-        self._drawer_fade_anim.setEasingCurve(QEasingCurve.Type.OutCubic)
-        self._drawer_anim_group = QParallelAnimationGroup(self)
-        self._drawer_anim_group.addAnimation(self._drawer_slide_anim)
-        self._drawer_anim_group.addAnimation(self._drawer_fade_anim)
-        self._drawer_anim_group.finished.connect(self._on_drawer_anim_finished)
-        self._drawer_opacity_effect: QGraphicsOpacityEffect | None = None
-
         self._config_refresh_timer = QTimer(self)
         self._config_refresh_timer.setSingleShot(True)
         self._config_refresh_timer.setInterval(150)
@@ -860,12 +585,6 @@ class ModelTryoutWidget(ThemeSubscriberMixin, QWidget):
 
         self._top_drag_filter = _TopBarDragFilter(self)
         self.top_bar_widget.installEventFilter(self._top_drag_filter)
-
-        app = QApplication.instance()
-        if app is not None:
-            app.installEventFilter(self)
-
-        QTimer.singleShot(0, self._reposition_drawer)
 
     def _setup_ui(self) -> None:
         root = QVBoxLayout(self)
@@ -983,7 +702,10 @@ class ModelTryoutWidget(ThemeSubscriberMixin, QWidget):
         install_smooth_scroll(self.files_tree)
         left_layout.addWidget(self.files_tree)
 
-        self.preview_box = _ImagePreviewBox(left_pane)
+        self.preview_box = MediaViewer(
+            placeholder='Drop image(s) here or click "Add Images..."',
+            parent=left_pane,
+        )
         self.preview_box.files_dropped.connect(self.add_files)
         self.preview_box.zoom_changed.connect(lambda _z: self._update_bottom_status_label())
         left_layout.addWidget(self.preview_box, stretch=1)
@@ -1184,68 +906,38 @@ class ModelTryoutWidget(ThemeSubscriberMixin, QWidget):
         self._sync_action_buttons()
 
     def _build_session_drawer(self) -> None:
-        self._drawer_container = QWidget(self._body_host)
-        self._drawer_container.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
-        container_layout = QVBoxLayout(self._drawer_container)
-        container_layout.setContentsMargins(12, 10, 20, 24)
-        container_layout.setSpacing(0)
-
-        self._drawer_frame = _DrawerFrame(self._drawer_container)
-        self._drawer_shadow = QGraphicsDropShadowEffect(self._drawer_frame)
-        self._drawer_shadow.setBlurRadius(24)
-        self._drawer_shadow.setOffset(0, 4)
-        self._drawer_frame.setGraphicsEffect(self._drawer_shadow)
-        container_layout.addWidget(self._drawer_frame)
-        self._drawer_frame.setObjectName("tryout_drawer")
-        self._drawer_frame.setFrameShape(QFrame.Shape.StyledPanel)
-        self._drawer_frame.setAutoFillBackground(True)
-
-        drawer_layout = QVBoxLayout(self._drawer_frame)
-        drawer_layout.setContentsMargins(14, 12, 14, 12)
-        drawer_layout.setSpacing(10)
-
-        d_header = QHBoxLayout()
-        d_header.setContentsMargins(0, 0, 0, 0)
-        d_header.setSpacing(8)
-        d_title = QLabel("<b>Model Session</b>", self._drawer_frame)
-        d_header.addWidget(d_title)
-        d_header.addStretch(1)
-
-        self.collapse_drawer_btn = AppButton(
-            icon=AppIcon.CLOSE,
-            variant=ButtonVariant.GHOST,
-            size=ButtonSize.XS,
-            parent=self._drawer_frame,
+        self.session_drawer = OverlayDrawer(
+            self._body_host,
+            title="Model Session",
+            expanded=True,
+            parent=self._body_host,
         )
-        self.collapse_drawer_btn.setToolTip("Collapse drawer (or click outside)")
-        self.collapse_drawer_btn.clicked.connect(lambda: self.set_drawer_expanded(False))
-        d_header.addWidget(self.collapse_drawer_btn)
-        drawer_layout.addLayout(d_header)
-
-        drawer_layout.addWidget(Divider(self._drawer_frame))
+        self.session_drawer.set_protected_widgets([self.drawer_toggle_btn, self.load_btn, self.unload_btn])
+        self.session_drawer.expandedChanged.connect(self._on_drawer_expanded_changed)
+        drawer_frame = self.session_drawer.frame()
 
         form = QFormLayout()
         form.setContentsMargins(0, 0, 0, 0)
         form.setSpacing(8)
 
-        self.config_preset_lbl = QLabel("Configured:", self._drawer_frame)
-        self.config_preset_combo = QComboBox(self._drawer_frame)
+        self.config_preset_lbl = QLabel("Configured:", drawer_frame)
+        self.config_preset_combo = QComboBox(drawer_frame)
         self.config_preset_combo.currentIndexChanged.connect(self._on_config_preset_changed)
         form.addRow(self.config_preset_lbl, self.config_preset_combo)
         if self._config_provider is None:
             self.config_preset_lbl.setVisible(False)
             self.config_preset_combo.setVisible(False)
 
-        self.model_id_combo = QComboBox(self._drawer_frame)
+        self.model_id_combo = QComboBox(drawer_frame)
         self.model_id_combo.setEditable(True)
         self.model_id_combo.currentTextChanged.connect(self._on_model_id_changed)
         form.addRow("Model:", self.model_id_combo)
 
-        self.variant_combo = QComboBox(self._drawer_frame)
+        self.variant_combo = QComboBox(drawer_frame)
         self.variant_combo.currentIndexChanged.connect(self._on_runtime_param_changed)
         form.addRow("Variant:", self.variant_combo)
 
-        runtime_row_widget = QWidget(self._drawer_frame)
+        runtime_row_widget = QWidget(drawer_frame)
         runtime_row = QHBoxLayout(runtime_row_widget)
         runtime_row.setContentsMargins(0, 0, 0, 0)
         runtime_row.setSpacing(8)
@@ -1275,143 +967,24 @@ class ModelTryoutWidget(ThemeSubscriberMixin, QWidget):
             dialog_title="Select Local Model Directory",
             path_prefix="local:",
             empty_display="Default Hugging Face repository",
-            parent=self._drawer_frame,
+            parent=drawer_frame,
         )
         self.source_picker.textChanged.connect(lambda _: self._on_runtime_param_changed())
         form.addRow("Source:", self.source_picker)
 
-        drawer_layout.addLayout(form)
+        self.session_drawer.setContentLayout(form)
 
-        self._drawer_slide_anim.setTargetObject(self._drawer_container)
-        self._drawer_slide_anim.setPropertyName(b"geometry")
-        self._drawer_container.raise_()
-
-    def _drawer_target_rect(self, expanded: bool) -> QRect:
-        bw = max(1, self._body_host.width())
-        bh = max(1, self._body_host.height())
-        pad_l, pad_t, pad_r, pad_b = 12, 10, 20, 24
-        card_w = min(680, max(540, int(bw * 0.60)), max(320, bw - pad_l - pad_r))
-        card_h = min(max(120, self._drawer_frame.sizeHint().height()), max(120, bh - pad_t - pad_b))
-        total_w = card_w + pad_l + pad_r
-        total_h = min(bh, card_h + pad_t + pad_b)
-        y = 0 if expanded else -total_h
-        return QRect(0, y, total_w, total_h)
-
-    def _clear_drawer_opacity_effect(self) -> None:
-        if self._drawer_opacity_effect is not None:
-            self._drawer_opacity_effect.setEnabled(False)
-
-    def _reposition_drawer(self) -> None:
-        if not hasattr(self, "_drawer_container"):
-            return
-        if self._drawer_anim_group.state() == QParallelAnimationGroup.State.Running:
-            return
-        self._drawer_container.setGeometry(self._drawer_target_rect(self._drawer_expanded))
-        self._drawer_container.setVisible(self._drawer_expanded)
-        if self._drawer_expanded:
-            self._drawer_container.raise_()
-
-    def set_drawer_expanded(self, expanded: bool, *, animate: bool = True) -> None:
-        if self._drawer_expanded == expanded:
-            return
-        self._drawer_expanded = expanded
+    def _on_drawer_expanded_changed(self, expanded: bool) -> None:
         self.drawer_toggle_btn.setText("☰ Model Settings ▴" if expanded else "☰ Model Settings ▾")
         self.drawer_toggle_btn.setToolTip(
             "Collapse model settings drawer" if expanded else "Expand model settings drawer"
         )
 
-        self._drawer_anim_group.stop()
-        open_rect = self._drawer_target_rect(True)
-
-        if not animate or not self._body_host.isVisible():
-            self._clear_drawer_opacity_effect()
-            self._drawer_shadow.setEnabled(True)
-            self._drawer_container.setGeometry(open_rect if expanded else self._drawer_target_rect(False))
-            self._drawer_container.setVisible(expanded)
-            if expanded:
-                self._drawer_container.raise_()
-            return
-
-        subtle_closed = QRect(open_rect.x(), open_rect.y() - 8, open_rect.width(), open_rect.height())
-        self._drawer_shadow.setEnabled(False)
-        eff = self._drawer_opacity_effect
-        if eff is None:
-            eff = QGraphicsOpacityEffect(self._drawer_container)
-            self._drawer_container.setGraphicsEffect(eff)
-            self._drawer_opacity_effect = eff
-
-        eff.setEnabled(True)
-        self._drawer_fade_anim.setTargetObject(eff)
-        self._drawer_fade_anim.setPropertyName(b"opacity")
-
-        if expanded:
-            eff.setOpacity(0.0)
-            self._drawer_container.setGeometry(subtle_closed)
-            self._drawer_container.setVisible(True)
-            self._drawer_container.raise_()
-            self._drawer_slide_anim.setStartValue(subtle_closed)
-            self._drawer_slide_anim.setEndValue(open_rect)
-            self._drawer_fade_anim.setStartValue(0.0)
-            self._drawer_fade_anim.setEndValue(1.0)
-        else:
-            eff.setOpacity(1.0)
-            start_rect = self._drawer_container.geometry()
-            self._drawer_slide_anim.setStartValue(start_rect)
-            self._drawer_slide_anim.setEndValue(subtle_closed)
-            self._drawer_fade_anim.setStartValue(1.0)
-            self._drawer_fade_anim.setEndValue(0.0)
-
-        self._drawer_anim_group.start()
-
-    def _on_drawer_anim_finished(self) -> None:
-        self._clear_drawer_opacity_effect()
-        self._drawer_shadow.setEnabled(True)
-        if not self._drawer_expanded:
-            self._drawer_container.setVisible(False)
-
     def _toggle_drawer(self) -> None:
-        self.set_drawer_expanded(not self._drawer_expanded)
-
-    def resizeEvent(self, event: Any) -> None:
-        super().resizeEvent(event)
-        self._reposition_drawer()
-
-    def showEvent(self, event: Any) -> None:
-        super().showEvent(event)
-        self._reposition_drawer()
-
-    def eventFilter(self, obj: QObject, event: QEvent) -> bool:
-        if (
-            self._drawer_expanded
-            and self._drawer_frame.isVisible()
-            and event.type() == QEvent.Type.MouseButtonPress
-            and isinstance(event, QMouseEvent)
-            and isinstance(obj, QWidget)
-            and QApplication.activePopupWidget() is None
-            and QApplication.activeModalWidget() is None
-            and obj.window() is self.window()
-        ):
-            global_pt = event.globalPosition().toPoint()
-            local_in_drawer = self._drawer_frame.mapFromGlobal(global_pt)
-            if self._drawer_frame.rect().contains(local_in_drawer):
-                return super().eventFilter(obj, event)
-            protected = (
-                self._drawer_frame,
-                self.drawer_toggle_btn,
-                self.load_btn,
-                self.unload_btn,
-            )
-            if not any(obj is p or p.isAncestorOf(obj) for p in protected):
-                self.set_drawer_expanded(False)
-        return super().eventFilter(obj, event)
+        self.session_drawer.toggle()
 
     def refresh_theme(self) -> None:
         t = self.tokens
-        self._drawer_frame.setStyleSheet(
-            f"QFrame#tryout_drawer {{ background-color: {t.bg_surface}; "
-            f"border: 1px solid {t.border_default}; border-radius: {t.radius_lg}px; }}"
-        )
-        self._drawer_shadow.setColor(QColor(0, 0, 0, 120 if t.is_dark else 55))
         self._table_model.set_theme_colors(
             success=t.status_success,
             muted=t.text_muted,
@@ -1820,8 +1393,8 @@ class ModelTryoutWidget(ThemeSubscriberMixin, QWidget):
             self.add_files([Path(p) for p in paths_str])
 
     def add_files(self, paths: Sequence[Path]) -> None:
-        if self._drawer_expanded:
-            self.set_drawer_expanded(False)
+        if self.session_drawer.isExpanded():
+            self.session_drawer.setExpanded(False)
 
         existing = {str(item.path) for item in self._items}
         added_any = False
@@ -1999,7 +1572,7 @@ class ModelTryoutWidget(ThemeSubscriberMixin, QWidget):
         cached_pix = self._pixmap_cache.get(ps)
         if cached_pix is None:
             try:
-                cached_pix = _load_preview_pixmap(item.path)
+                cached_pix = load_preview_pixmap(item.path)
                 self._pixmap_cache[ps] = cached_pix
             except Exception as exc:
                 self.preview_box.set_mips((), placeholder="Preview unavailable:" + chr(10) + str(exc))
@@ -2283,12 +1856,9 @@ class ModelTryoutWidget(ThemeSubscriberMixin, QWidget):
     def shutdown(self) -> None:
         """Cancel any active inference and release loaded model weights."""
         self._is_closing = True
-        self._drawer_anim_group.stop()
+        self.session_drawer.shutdown()
         self._config_refresh_timer.stop()
         self._transient_status_timer.stop()
-        app = QApplication.instance()
-        if app is not None:
-            app.removeEventFilter(self)
         if self._session is not None and self._active_infer_worker is not None:
             self._session.cancel_current_inference()
         if self._active_infer_worker is None:
