@@ -1124,9 +1124,9 @@ class ModelTryoutWidget(ThemeSubscriberMixin, QWidget):
         right_layout.addWidget(self.results_table, stretch=1)
 
         splitter.addWidget(right_pane)
-        splitter.setStretchFactor(0, 45)
-        splitter.setStretchFactor(1, 55)
-        splitter.setSizes([585, 715])
+        splitter.setStretchFactor(0, 50)
+        splitter.setStretchFactor(1, 50)
+        splitter.setSizes([700, 700])
         body_layout.addWidget(splitter)
 
         # Floating Overlay Model Session Drawer (sits above splitter & left margin)
@@ -2309,7 +2309,7 @@ class ModelTryoutDialog(ThemeSubscriberMixin, QDialog):
         self.setWindowFlag(Qt.WindowType.Window, True)
         self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, True)
         self.setWindowTitle("Model Tryout & Filter Sandbox")
-        self.resize(1300, 840)
+        self.resize(1400, 900)
         self.setMinimumSize(820, 560)
 
         root = QVBoxLayout(self)
