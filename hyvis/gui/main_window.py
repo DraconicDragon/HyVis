@@ -805,6 +805,20 @@ class MainWindow(ThemeSubscriberMixin, QMainWindow):
             self._tryout_dialog.activateWindow()
             return
 
+        if not self.gui_settings.tryout_hf_cache_notice_seen:
+            AppMessageDialog.information(
+                self,
+                "About Downloaded Models",
+                "HyVis does not currently provide an in-app option to delete automatically downloaded Hugging Face models.",
+                informative_text=(
+                    "If you ever want to reclaim disk space manually, you can locate the files using "
+                    "'Open Folder' on the Inference Models page. The button is located at the bottom right of the Model Details card.\n\n"
+                    "It would be best to consult the web on how to manually delete Hugging Face cached models since those are stored in a slightly awkward way with symlinks."
+                ),
+            )
+            self.gui_settings.tryout_hf_cache_notice_seen = True
+            save_gui_settings(self.gui_settings)
+
         dlg = ModelTryoutDialog(
             config_provider=self._get_live_config_snapshot,
             initial_model_index=target_idx,

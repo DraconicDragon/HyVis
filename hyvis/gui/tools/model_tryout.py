@@ -254,13 +254,13 @@ def _evaluate_tryout_rows(
                 label = "Excluded"
             elif norm not in compiled.include_set and allowed_cats is not None and cat_name not in allowed_cats:
                 kind = "category_filtered"
-                label = "Category filtered"
+                label = "Category"
             elif norm in passed_norms:
                 kind = "cap_limit"
-                label = "Cap limit"
+                label = "Capped"
             else:
                 kind = "below_threshold"
-                label = "Below threshold"
+                label = "Low score"
 
             rows.append(
                 TryoutTagRow(
@@ -484,9 +484,9 @@ class TryoutResultsModel(QAbstractTableModel):
             if col == self.COL_CATEGORY:
                 return row.category
             if col == self.COL_SCORE:
-                return f"{row.score:.4f}"
+                return f"{row.score:.3f}"
             if col == self.COL_THRESHOLD:
-                return f"{row.threshold:.4f}" if row.threshold is not None else "-"
+                return f"{row.threshold:.3f}" if row.threshold is not None else "-"
             if col == self.COL_STATUS:
                 return row.status_text
         elif role == SORT_ROLE:
@@ -508,6 +508,15 @@ class TryoutResultsModel(QAbstractTableModel):
         elif role == Qt.ItemDataRole.ToolTipRole:
             if col == self.COL_TAG and row.display_tag != row.raw_tag:
                 return f"Raw model tag: {row.raw_tag}"
+            if col == self.COL_STATUS:
+                status_tips = {
+                    "emitted": "Tag passed all filters and would be emitted.",
+                    "below_threshold": "Dropped: score is below the active threshold.",
+                    "excluded": "Dropped: matched exclude_tags.",
+                    "category_filtered": "Dropped: category is not in allowed_categories.",
+                    "cap_limit": "Dropped: exceeded max_tags_per_category or max_tags_per_subset.",
+                }
+                return status_tips.get(row.status_kind, row.status_text)
         elif role == Qt.ItemDataRole.TextAlignmentRole:
             if col in (self.COL_SCORE, self.COL_THRESHOLD):
                 return int(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
@@ -837,6 +846,12 @@ class ModelTryoutWidget(ThemeSubscriberMixin, QWidget):
         self._config_refresh_timer.setInterval(150)
         self._config_refresh_timer.timeout.connect(self._reapply_filters)
 
+        self._transient_status_msg: str | None = None
+        self._transient_status_timer = QTimer(self)
+        self._transient_status_timer.setSingleShot(True)
+        self._transient_status_timer.setInterval(2000)
+        self._transient_status_timer.timeout.connect(self._clear_transient_bottom_status)
+
         self.setAcceptDrops(True)
         self._setup_ui()
         self._populate_model_ids()
@@ -970,11 +985,8 @@ class ModelTryoutWidget(ThemeSubscriberMixin, QWidget):
 
         self.preview_box = _ImagePreviewBox(left_pane)
         self.preview_box.files_dropped.connect(self.add_files)
-        self.preview_box.zoom_changed.connect(lambda _z: self._update_preview_meta_label())
+        self.preview_box.zoom_changed.connect(lambda _z: self._update_bottom_status_label())
         left_layout.addWidget(self.preview_box, stretch=1)
-
-        self.preview_meta_lbl = SemanticLabel("", role=TextRole.SECONDARY, parent=left_pane)
-        left_layout.addWidget(self.preview_meta_lbl)
 
         splitter.addWidget(left_pane)
 
@@ -1100,10 +1112,10 @@ class ModelTryoutWidget(ThemeSubscriberMixin, QWidget):
         hdr.setSectionResizeMode(TryoutResultsModel.COL_SCORE, QHeaderView.ResizeMode.Interactive)
         hdr.setSectionResizeMode(TryoutResultsModel.COL_THRESHOLD, QHeaderView.ResizeMode.Interactive)
         hdr.setSectionResizeMode(TryoutResultsModel.COL_STATUS, QHeaderView.ResizeMode.Interactive)
-        self.results_table.setColumnWidth(TryoutResultsModel.COL_CATEGORY, 100)
-        self.results_table.setColumnWidth(TryoutResultsModel.COL_SCORE, 78)
-        self.results_table.setColumnWidth(TryoutResultsModel.COL_THRESHOLD, 82)
-        self.results_table.setColumnWidth(TryoutResultsModel.COL_STATUS, 125)
+        self.results_table.setColumnWidth(TryoutResultsModel.COL_CATEGORY, 95)
+        self.results_table.setColumnWidth(TryoutResultsModel.COL_SCORE, 68)
+        self.results_table.setColumnWidth(TryoutResultsModel.COL_THRESHOLD, 74)
+        self.results_table.setColumnWidth(TryoutResultsModel.COL_STATUS, 90)
 
         self.results_table.doubleClicked.connect(self._on_row_double_clicked)
         self.results_table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
@@ -1111,17 +1123,10 @@ class ModelTryoutWidget(ThemeSubscriberMixin, QWidget):
         install_smooth_scroll(self.results_table)
         right_layout.addWidget(self.results_table, stretch=1)
 
-        self.results_footer_lbl = SemanticLabel(
-            "Load a model and add image(s) to run inference.",
-            role=TextRole.MUTED,
-            parent=right_pane,
-            word_wrap=False,
-        )
-        right_layout.addWidget(self.results_footer_lbl)
-
         splitter.addWidget(right_pane)
-        splitter.setStretchFactor(0, 2)
-        splitter.setStretchFactor(1, 3)
+        splitter.setStretchFactor(0, 45)
+        splitter.setStretchFactor(1, 55)
+        splitter.setSizes([585, 715])
         body_layout.addWidget(splitter)
 
         # Floating Overlay Model Session Drawer (sits above splitter & left margin)
@@ -1136,12 +1141,12 @@ class ModelTryoutWidget(ThemeSubscriberMixin, QWidget):
         action_bar.setContentsMargins(8, 8, 8, 8)
         action_bar.setSpacing(8)
 
-        self.deck_status_lbl = SemanticLabel(
+        self.bottom_status_lbl = SemanticLabel(
             "No images queued", role=TextRole.MUTED, parent=bottom_bar_widget, word_wrap=False
         )
-        action_bar.addWidget(self.deck_status_lbl)
-
-        action_bar.addStretch(1)
+        self.bottom_status_lbl.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        self.bottom_status_lbl.setMinimumWidth(0)
+        action_bar.addWidget(self.bottom_status_lbl, stretch=1)
 
         self.cancel_infer_btn = AppButton(
             "Cancel Run",
@@ -1868,31 +1873,67 @@ class ModelTryoutWidget(ThemeSubscriberMixin, QWidget):
         self._pixmap_cache.clear()
         self._refresh_file_list_statuses(select_row=None)
         self.preview_box.set_mips(())
-        self.preview_meta_lbl.setText("")
         self._table_model.clear()
-        self.results_footer_lbl.setText("Add image(s) to run inference.")
+        self._update_bottom_status_label()
         self._sync_action_buttons()
 
-    def _update_deck_status_label(self) -> None:
-        if not hasattr(self, "deck_status_lbl"):
+    def _show_transient_bottom_status(self, message: str) -> None:
+        self._transient_status_msg = message
+        self._transient_status_timer.start()
+        self._update_bottom_status_label()
+
+    def _clear_transient_bottom_status(self) -> None:
+        self._transient_status_msg = None
+        self._update_bottom_status_label()
+
+    def _update_bottom_status_label(self) -> None:
+        if not hasattr(self, "bottom_status_lbl"):
             return
+        if self._transient_status_msg:
+            self.bottom_status_lbl.setText(self._transient_status_msg)
+            self.bottom_status_lbl.setToolTip(self._transient_status_msg)
+            return
+
         total = len(self._items)
         if total == 0:
-            self.deck_status_lbl.setText("No images queued")
+            self.bottom_status_lbl.setText("No images queued")
+            self.bottom_status_lbl.setToolTip("No images queued")
             return
+
         active_key = self._loaded_key or self._current_model_key()
         done_n = sum(1 for it in self._items if (str(it.path), active_key) in self._raw_cache)
         err_n = sum(1 for it in self._items if it.status == "error")
         pend_n = max(0, total - done_n - err_n)
         noun = "image" if total == 1 else "images"
-        parts = [f"{total} {noun}"]
+        queue_parts = [f"{total} {noun}"]
         if done_n:
-            parts.append(f"{done_n} inferred")
+            queue_parts.append(f"{done_n} inferred")
         if pend_n:
-            parts.append(f"{pend_n} pending")
+            queue_parts.append(f"{pend_n} pending")
         if err_n:
-            parts.append(f"{err_n} failed")
-        self.deck_status_lbl.setText(" · ".join(parts))
+            queue_parts.append(f"{err_n} failed")
+
+        sections = [" · ".join(queue_parts)]
+        row = self._current_file_row()
+        if 0 <= row < len(self._items):
+            item = self._items[row]
+            ps = str(item.path)
+            if item.status == "error" and item.error_msg:
+                sections.append(f"Error: {item.error_msg}")
+            elif (cached_pix := self._pixmap_cache.get(ps)) is not None:
+                _mips, w, h, fmt, is_anim = cached_pix
+                size_str = _format_bytes(item.path.stat().st_size) if item.path.exists() else "?"
+                meta_parts = [f"{w}x{h} {fmt}", size_str, f"{self.preview_box.zoom_percent()}%"]
+                if is_anim:
+                    meta_parts.append("Animated (frame 0)")
+                inf = self._raw_cache.get((ps, active_key))
+                if inf is not None:
+                    meta_parts.append(f"{inf.elapsed_ms:.0f} ms")
+                sections.append(" · ".join(meta_parts))
+
+        full_text = "  |  ".join(sections)
+        self.bottom_status_lbl.setText(full_text)
+        self.bottom_status_lbl.setToolTip(full_text)
 
     def _refresh_file_list_statuses(self, *, select_row: int | None = None) -> None:
         if not hasattr(self, "files_tree"):
@@ -1932,7 +1973,7 @@ class ModelTryoutWidget(ThemeSubscriberMixin, QWidget):
                 self.files_tree.setCurrentItem(target_item)
         self.files_tree.blockSignals(False)
 
-        self._update_deck_status_label()
+        self._update_bottom_status_label()
         self._on_item_selected(self._current_file_row())
 
     def _on_tree_current_changed(
@@ -1947,8 +1988,8 @@ class ModelTryoutWidget(ThemeSubscriberMixin, QWidget):
     def _on_item_selected(self, row: int) -> None:
         if not (0 <= row < len(self._items)):
             self.preview_box.set_mips(())
-            self.preview_meta_lbl.setText("")
             self._table_model.clear()
+            self._update_bottom_status_label()
             self._sync_action_buttons()
             return
 
@@ -1961,35 +2002,15 @@ class ModelTryoutWidget(ThemeSubscriberMixin, QWidget):
                 cached_pix = _load_preview_pixmap(item.path)
                 self._pixmap_cache[ps] = cached_pix
             except Exception as exc:
-                self.preview_box.set_mips((), placeholder=f"Preview unavailable:\n{exc}")
-                self.preview_meta_lbl.setText(item.path.name)
+                self.preview_box.set_mips((), placeholder="Preview unavailable:" + chr(10) + str(exc))
                 cached_pix = None
 
         if cached_pix is not None:
             self.preview_box.set_mips(cached_pix[0])
-            self._update_preview_meta_label()
 
+        self._update_bottom_status_label()
         self._reapply_filters()
         self._sync_action_buttons()
-
-    def _update_preview_meta_label(self) -> None:
-        row = self._current_file_row()
-        if not (0 <= row < len(self._items)):
-            self.preview_meta_lbl.setText("")
-            return
-        item = self._items[row]
-        ps = str(item.path)
-        cached_pix = self._pixmap_cache.get(ps)
-        if cached_pix is None:
-            return
-        _mips, w, h, fmt, is_anim = cached_pix
-        size_str = _format_bytes(item.path.stat().st_size) if item.path.exists() else "?"
-        anim_note = " | Animated (frame 0)" if is_anim else ""
-        active_key = self._loaded_key or self._current_model_key()
-        inf = self._raw_cache.get((ps, active_key))
-        inf_note = f" | {inf.elapsed_ms:.0f} ms" if inf is not None else ""
-        zoom_pct = self.preview_box.zoom_percent()
-        self.preview_meta_lbl.setText(f"{w}x{h} {fmt} | {size_str} | {zoom_pct}%{anim_note}{inf_note}")
 
     def dragEnterEvent(self, event: QDragEnterEvent) -> None:
         mime = event.mimeData()
@@ -2093,9 +2114,6 @@ class ModelTryoutWidget(ThemeSubscriberMixin, QWidget):
                 item.error_msg = err_msg
                 break
         self._refresh_file_list_statuses()
-        row = self._current_file_row()
-        if 0 <= row < len(self._items) and str(self._items[row].path) == path_str:
-            self.results_footer_lbl.setText(f"Inference error: {err_msg}")
 
     def _on_infer_finished(self, cancelled: bool) -> None:
         self._active_infer_worker = None
@@ -2203,20 +2221,14 @@ class ModelTryoutWidget(ThemeSubscriberMixin, QWidget):
         item = self._items[row]
         if self._session is None or self._loaded_key is None:
             self._table_model.clear()
-            self.results_footer_lbl.setText("Load the model to run inference and filter tags.")
             return
 
         cached = self._raw_cache.get((str(item.path), self._loaded_key))
         if cached is None:
             self._table_model.clear()
-            self.results_footer_lbl.setText(
-                f"Error: {item.error_msg}"
-                if item.status == "error"
-                else 'Click "Run Selected" or "Run All" to infer this image.'
-            )
             return
 
-        rows, emitted_count = _evaluate_tryout_rows(
+        rows, _emitted_count = _evaluate_tryout_rows(
             self._session,
             cached.raw_result,
             eff_filter,
@@ -2224,30 +2236,8 @@ class ModelTryoutWidget(ThemeSubscriberMixin, QWidget):
         )
         self._table_model.set_rows(rows)
 
-        shown = self._proxy_model.rowCount()
-        dropped_n = len(rows) - emitted_count
-        if self.show_dropped_chk.isChecked():
-            self.results_footer_lbl.setText(
-                f"{emitted_count} emitted, {dropped_n} dropped (>= {_INSPECT_FLOOR_SCORE:.2f}) | showing {shown} rows"
-            )
-        else:
-            self.results_footer_lbl.setText(
-                f"{emitted_count} emitted tag(s) | showing {shown} (double-click or right-click to copy)"
-            )
-
     def _on_table_filter_changed(self) -> None:
         self._proxy_model.set_filters(self.search_edit.text(), self.category_combo.currentData())
-        self._reapply_filters_footer_only()
-
-    def _reapply_filters_footer_only(self) -> None:
-        row = self._current_file_row()
-        if not (0 <= row < len(self._items)) or self._loaded_key is None:
-            return
-        if (str(self._items[row].path), self._loaded_key) not in self._raw_cache:
-            return
-        shown = self._proxy_model.rowCount()
-        total = self._table_model.rowCount()
-        self.results_footer_lbl.setText(f"Showing {shown} of {total} tag row(s)")
 
     def _selected_rows(self) -> list[TryoutTagRow]:
         sel = self.results_table.selectionModel()
@@ -2268,7 +2258,7 @@ class ModelTryoutWidget(ThemeSubscriberMixin, QWidget):
             row = self._table_model.row_at(src_idx.row())
             if row is not None:
                 QApplication.clipboard().setText(row.display_tag)
-                self.results_footer_lbl.setText(f"Copied: {row.display_tag}")
+                self._show_transient_bottom_status(f"Copied: {row.display_tag}")
 
     def _on_results_context_menu(self, pos: QPoint) -> None:
         rows = self._selected_rows()
@@ -2280,12 +2270,13 @@ class ModelTryoutWidget(ThemeSubscriberMixin, QWidget):
             f"Copy Raw Tag ({rows[0].raw_tag})" if len(rows) == 1 else f"Copy {len(rows)} Raw Tags"
         )
         chosen = menu.exec_(self.results_table.viewport().mapToGlobal(pos))
+        nl = chr(10)
         if chosen == act_disp:
-            QApplication.clipboard().setText("\n".join(r.display_tag for r in rows))
-            self.results_footer_lbl.setText(f"Copied {len(rows)} tag(s) to clipboard")
+            QApplication.clipboard().setText(nl.join(r.display_tag for r in rows))
+            self._show_transient_bottom_status(f"Copied {len(rows)} tag(s) to clipboard")
         elif chosen == act_raw:
-            QApplication.clipboard().setText("\n".join(r.raw_tag for r in rows))
-            self.results_footer_lbl.setText(f"Copied {len(rows)} raw tag(s) to clipboard")
+            QApplication.clipboard().setText(nl.join(r.raw_tag for r in rows))
+            self._show_transient_bottom_status(f"Copied {len(rows)} raw tag(s) to clipboard")
 
     # endregion
 
@@ -2294,6 +2285,7 @@ class ModelTryoutWidget(ThemeSubscriberMixin, QWidget):
         self._is_closing = True
         self._drawer_anim_group.stop()
         self._config_refresh_timer.stop()
+        self._transient_status_timer.stop()
         app = QApplication.instance()
         if app is not None:
             app.removeEventFilter(self)
@@ -2317,7 +2309,7 @@ class ModelTryoutDialog(ThemeSubscriberMixin, QDialog):
         self.setWindowFlag(Qt.WindowType.Window, True)
         self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, True)
         self.setWindowTitle("Model Tryout & Filter Sandbox")
-        self.resize(1160, 780)
+        self.resize(1300, 840)
         self.setMinimumSize(820, 560)
 
         root = QVBoxLayout(self)

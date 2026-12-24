@@ -95,6 +95,9 @@ class GuiSettings(BaseModel):
     spinbox_decimals: int = 2
     spinbox_step: float = 0.01
 
+    # Advisory / One-time notices
+    tryout_hf_cache_notice_seen: bool = False
+
     # Appearance
     theme: str = "system"
     accent_color: str | None = None
