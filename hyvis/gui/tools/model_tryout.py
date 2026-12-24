@@ -53,7 +53,7 @@ from PySide6.QtWidgets import (
 )
 from vibe.results import TagResult
 
-from hyvis.config import AppConfig, OutputFilterConfig
+from hyvis.config import AppConfig, OutputFilterConfig, VideoConfig
 from hyvis.gui.base_widgets import (
     AppButton,
     Divider,
@@ -65,8 +65,16 @@ from hyvis.gui.base_widgets import (
 from hyvis.gui.dialogs import AppMessageDialog
 from hyvis.gui.schema_binding import set_combo_value
 from hyvis.gui.theme import AppIcon, ButtonSize, ButtonVariant, TextRole, ThemeProperty, ThemeSubscriberMixin
-from hyvis.gui.widgets import MediaViewer, PathPickerWidget, SectionCard, load_preview_pixmap
+from hyvis.gui.widgets import PathPickerWidget, SectionCard
+from hyvis.gui.widgets.media_viewer import (
+    MediaViewer,
+    decode_pyav_qimage_at,
+    load_animated_qimages,
+    load_preview_qimages,
+)
 from hyvis.tag_filter import build_transform_pipeline, compile_output_filter, extract_tags, resolve_effective_thresholds
+from hyvis.video.aggregator import FrameMaxAggregator
+from hyvis.video.extractor import MediaKind, MediaProbe, build_video_plan, iter_extract_frames, probe_media
 
 logger = logging.getLogger(__name__)
 
@@ -77,11 +85,9 @@ SORT_ROLE = Qt.ItemDataRole.UserRole + 1
 _EMPTY_INDEX = QModelIndex()
 _INSPECT_FLOOR_SCORE = 0.02
 
-_IMAGE_FILE_FILTER = (
-    "Images (*.png *.jpg *.jpeg *.webp *.bmp *.gif *.tiff *.tif *.jxl *.avif *.heic *.heif *.ico *.qoi);;All Files (*)"
-)
-_KNOWN_VIDEO_EXTENSIONS: frozenset[str] = frozenset(
-    {".mp4", ".mkv", ".webm", ".mov", ".avi", ".m4v", ".flv", ".wmv", ".ts", ".mts", ".ogv"}
+_MEDIA_FILE_FILTER = (
+    "Media (*.png *.jpg *.jpeg *.webp *.bmp *.gif *.apng *.tiff *.tif *.jxl *.avif *.heic *.heif *.ico *.qoi "
+    "*.mp4 *.mkv *.webm *.mov *.avi *.m4v *.flv *.wmv *.ts *.mts *.ogv);;All Files (*)"
 )
 
 
@@ -96,18 +102,26 @@ class _TryoutItem:
     path: Path
     status: Literal["pending", "running", "done", "error"] = "pending"
     error_msg: str = ""
+    progress_done: int = 0
+    progress_total: int = 0
+
+
+@dataclass(frozen=True, slots=True)
+class _SampledFrameResult:
+    index: int
+    source_index: int | None
+    timestamp_s: float | None
+    raw_result: TagResult
 
 
 @dataclass(slots=True)
 class _CachedInference:
     raw_result: TagResult
     elapsed_ms: float
-    width: int
-    height: int
-    fmt_name: str
-    is_animated: bool = False
-
-
+    media_kind: MediaKind = "image"
+    frame_results: tuple[_SampledFrameResult, ...] = ()
+    planned_frames: int = 1
+    duplicates_skipped: int = 0
 @dataclass(frozen=True, slots=True)
 class TryoutTagRow:
     display_tag: str
@@ -145,6 +159,7 @@ def _evaluate_tryout_rows(
     raw_result: TagResult,
     output_filter: OutputFilterConfig,
     *,
+    video_cfg: VideoConfig | None = None,
     include_dropped: bool,
 ) -> tuple[list[TryoutTagRow], int]:
     """
@@ -152,8 +167,8 @@ def _evaluate_tryout_rows(
     Returns `(rows, emitted_count)`.
     """
     compiled = compile_output_filter(output_filter)
-    threshold_map, fallback = resolve_effective_thresholds(session, output_filter)
-    pipeline = build_transform_pipeline(session, output_filter)
+    threshold_map, fallback = resolve_effective_thresholds(session, output_filter, video_cfg=video_cfg)
+    pipeline = build_transform_pipeline(session, output_filter, video_cfg=video_cfg)
 
     filtered_result = pipeline(raw_result)
     emitted_records = extract_tags(filtered_result, output_filter=compiled)
@@ -272,34 +287,67 @@ class _ModelLoadWorker(QRunnable):
             self.signals.error.emit(str(exc))
 
 
+class _MediaPrepareSignals(QObject):
+    ready = Signal(int, str, object, object)  # (gen, path_str, MediaProbe, payload)
+    error = Signal(int, str, str)  # (gen, path_str, error_msg)
+    finished = Signal(object)  # worker self
+
+
+class _MediaPrepareWorker(QRunnable):
+    """Background media prober & preview decoder so selecting videos/animations never blocks UI."""
+
+    def __init__(self, gen: int, path: Path) -> None:
+        super().__init__()
+        self.gen = gen
+        self.path = path
+        self.signals = _MediaPrepareSignals()
+
+    def run(self) -> None:
+        ps = str(self.path)
+        try:
+            probe = probe_media(self.path)
+            if probe.kind == "image":
+                payload: Any = load_preview_qimages(self.path)
+            elif probe.kind == "animated_image":
+                payload = load_animated_qimages(self.path)
+            else:
+                payload = decode_pyav_qimage_at(self.path, 0.0, rotation=int(getattr(probe, "rotation", 0) or 0))
+            self.signals.ready.emit(self.gen, ps, probe, payload)
+        except Exception as exc:
+            self.signals.error.emit(self.gen, ps, str(exc))
+        finally:
+            self.signals.finished.emit(self)
+
+
 class _TryoutInferSignals(QObject):
     item_started = Signal(str)
-    item_done = Signal(str, object, float)  # (path_str, TagResult, elapsed_ms)
-    item_error = Signal(str, str)  # (path_str, error_msg)
-    finished = Signal(bool)  # cancelled
+    item_progress = Signal(str, int, int)
+    item_done = Signal(str, object)
+    item_error = Signal(str, str)
+    finished = Signal(bool)
 
 
 class _TryoutInferWorker(QRunnable):
-    """Runs batched inference via session.infer_batches() on a background thread."""
+    """Runs batched inference on static images and sampled video/animation frames."""
 
     def __init__(
         self,
         session: Any,
         paths: list[Path],
         *,
+        video_cfg: VideoConfig,
         batch_size: int = 1,
         ffmpeg_fallback: bool = True,
     ) -> None:
         super().__init__()
         self.session = session
         self.paths = list(paths)
+        self.video_cfg = video_cfg
         self.batch_size = max(1, int(batch_size))
         self.ffmpeg_fallback = ffmpeg_fallback
         self.signals = _TryoutInferSignals()
 
-    def run(self) -> None:
-        from vibe.exceptions import InferenceCancelled
-
+    def _run_static_batch(self, static_paths: list[Path]) -> None:
         def _fallback_loader(path: Path, orig_exc: Exception) -> Image.Image:
             if not self.ffmpeg_fallback or not isinstance(orig_exc, UnidentifiedImageError):
                 raise orig_exc
@@ -307,54 +355,176 @@ class _TryoutInferWorker(QRunnable):
 
             return decode_image_ffmpeg_fallback(path)
 
+        path_strs = [str(p) for p in static_paths]
+        batches = self.session.infer_batches(
+            static_paths,
+            refs=path_strs,
+            batch_size=self.batch_size,
+            on_item_error="record",
+            image_fallback_loader=_fallback_loader if self.ffmpeg_fallback else None,
+        )
+        try:
+            t_batch0 = time.perf_counter()
+            for chunk in batches:
+                elapsed_ms = (time.perf_counter() - t_batch0) * 1000.0
+                per_item_ms = elapsed_ms / max(1, len(chunk.items) + len(chunk.errors))
+
+                for err in chunk.errors:
+                    self.signals.item_error.emit(str(err.input_ref), err.message)
+
+                for item in chunk.items:
+                    res = item.result
+                    if not isinstance(res, TagResult):
+                        self.signals.item_error.emit(
+                            str(item.input_ref),
+                            f"Expected TagResult from tagger model, got {type(res).__name__}",
+                        )
+                    else:
+                        payload = _CachedInference(
+                            raw_result=res,
+                            elapsed_ms=per_item_ms,
+                            media_kind="image",
+                        )
+                        self.signals.item_done.emit(str(item.input_ref), payload)
+
+                t_batch0 = time.perf_counter()
+        finally:
+            batches.close()
+
+    def _run_multiframe_file(self, path: Path, probe: MediaProbe) -> None:
+        ps = str(path)
+        t0 = time.perf_counter()
+        plan_cfg = self.video_cfg.to_plan_config()
+        plan = build_video_plan(
+            probe,
+            config=plan_cfg,
+            extract_keyframes=self.video_cfg.extract_keyframes,
+            max_keyframes=self.video_cfg.max_keyframes,
+        )
+        dedup_stats: dict[str, int] = {"skipped": 0}
+        frame_metas: list[tuple[int, int | None, float | None]] = []
+
+        def _frame_images():
+            for frame in iter_extract_frames(
+                path,
+                config=plan_cfg,
+                probe=probe,
+                plan=plan,
+                extract_keyframes=self.video_cfg.extract_keyframes,
+                max_keyframes=self.video_cfg.max_keyframes,
+                deduplicate=self.video_cfg.deduplicate_frames,
+                dedup_threshold=self.video_cfg.dedup_threshold,
+                dedup_stats=dedup_stats,
+            ):
+                if self.session.is_cancellation_requested():
+                    break
+                frame_metas.append((frame.index, frame.source_index, frame.timestamp_s))
+                yield frame.image
+
+        def _frame_refs():
+            idx = 0
+            while idx < len(frame_metas):
+                yield frame_metas[idx][0]
+                idx += 1
+
+        agg = FrameMaxAggregator()
+        per_frame: list[_SampledFrameResult] = []
+        self.signals.item_progress.emit(ps, 0, plan.target_count)
+
+        batches = self.session.infer_batches(
+            _frame_images(),
+            refs=_frame_refs(),
+            batch_size=self.batch_size,
+            on_item_error="record",
+        )
+        try:
+            for chunk in batches:
+                if chunk.errors:
+                    self.signals.item_error.emit(ps, chunk.errors[0].message)
+                    return
+
+                for item in chunk.items:
+                    res = item.result
+                    if not isinstance(res, TagResult):
+                        self.signals.item_error.emit(
+                            ps,
+                            f"Expected TagResult from tagger model, got {type(res).__name__}",
+                        )
+                        return
+                    f_idx = int(item.input_ref)
+                    _, src_idx, ts_s = frame_metas[f_idx]
+                    agg.update(res)
+                    per_frame.append(
+                        _SampledFrameResult(
+                            index=f_idx,
+                            source_index=src_idx,
+                            timestamp_s=ts_s,
+                            raw_result=res,
+                        )
+                    )
+
+                self.signals.item_progress.emit(ps, agg.frame_count, plan.target_count)
+        finally:
+            batches.close()
+
+        if self.session.is_cancellation_requested():
+            return
+        if agg.frame_count == 0:
+            self.signals.item_error.emit(ps, "Decoded 0 usable frames.")
+            return
+
+        elapsed_ms = (time.perf_counter() - t0) * 1000.0
+        payload = _CachedInference(
+            raw_result=agg.finalize(),
+            elapsed_ms=elapsed_ms,
+            media_kind=probe.kind,
+            frame_results=tuple(per_frame),
+            planned_frames=plan.target_count,
+            duplicates_skipped=dedup_stats.get("skipped", 0),
+        )
+        self.signals.item_done.emit(ps, payload)
+
+    def run(self) -> None:
+        from vibe.exceptions import InferenceCancelled
+
         cancelled = False
-        path_strs = [str(p) for p in self.paths]
-        if path_strs:
-            self.signals.item_started.emit(path_strs[0])
+        static_paths: list[Path] = []
+        multiframe_items: list[tuple[Path, MediaProbe]] = []
+
+        for p in self.paths:
+            try:
+                probe = probe_media(p)
+                if probe.kind == "image":
+                    static_paths.append(p)
+                else:
+                    multiframe_items.append((p, probe))
+            except Exception as exc:
+                self.signals.item_error.emit(str(p), str(exc))
 
         try:
-            batches = self.session.infer_batches(
-                self.paths,
-                refs=path_strs,
-                batch_size=self.batch_size,
-                on_item_error="record",
-                image_fallback_loader=_fallback_loader if self.ffmpeg_fallback else None,
-            )
-            try:
-                t_batch0 = time.perf_counter()
-                for chunk in batches:
-                    elapsed_ms = (time.perf_counter() - t_batch0) * 1000.0
-                    per_item_ms = elapsed_ms / max(1, len(chunk.items) + len(chunk.errors))
+            if static_paths and not self.session.is_cancellation_requested():
+                self.signals.item_started.emit(str(static_paths[0]))
+                self._run_static_batch(static_paths)
 
-                    for err in chunk.errors:
-                        self.signals.item_error.emit(str(err.input_ref), err.message)
-
-                    for item in chunk.items:
-                        res = item.result
-                        if not isinstance(res, TagResult):
-                            self.signals.item_error.emit(
-                                str(item.input_ref),
-                                f"Expected TagResult from tagger model, got {type(res).__name__}",
-                            )
-                        else:
-                            self.signals.item_done.emit(str(item.input_ref), res, per_item_ms)
-
-                    t_batch0 = time.perf_counter()
-            finally:
-                batches.close()
+            for m_path, m_probe in multiframe_items:
+                if self.session.is_cancellation_requested():
+                    cancelled = True
+                    break
+                self.signals.item_started.emit(str(m_path))
+                try:
+                    self._run_multiframe_file(m_path, m_probe)
+                except InferenceCancelled:
+                    cancelled = True
+                    break
+                except Exception as exc:
+                    self.signals.item_error.emit(str(m_path), str(exc))
         except InferenceCancelled:
             cancelled = True
         except Exception as exc:
-            for ps in path_strs:
-                self.signals.item_error.emit(ps, str(exc))
+            for p in static_paths:
+                self.signals.item_error.emit(str(p), str(exc))
         finally:
             self.signals.finished.emit(cancelled)
-
-
-# endregion
-
-
-# region Table Model, Drawer & Preview Widget
 
 
 class TryoutResultsModel(QAbstractTableModel):
@@ -565,6 +735,12 @@ class ModelTryoutWidget(ThemeSubscriberMixin, QWidget):
         self._items: list[_TryoutItem] = []
         self._raw_cache: dict[tuple[str, ModelKey], _CachedInference] = {}
         self._pixmap_cache: dict[str, tuple[tuple[QPixmap, ...], int, int, str, bool]] = {}
+        self._probe_cache: dict[str, MediaProbe] = {}
+        self._anim_cache: dict[str, tuple[list[QPixmap], list[float], list[int]]] = {}
+        self._video_frame0_cache: dict[str, QPixmap | None] = {}
+        self._preview_gen: int = 0
+        self._loading_preview_path: str | None = None
+        self._active_prepare_workers: set[_MediaPrepareWorker] = set()
 
         self._config_refresh_timer = QTimer(self)
         self._config_refresh_timer.setSingleShot(True)
@@ -655,7 +831,7 @@ class ModelTryoutWidget(ThemeSubscriberMixin, QWidget):
         files_bar.addStretch(1)
 
         self.add_files_btn = AppButton(
-            "Add Images...",
+            "Add Media...",
             icon=AppIcon.FILE_OPEN,
             variant=ButtonVariant.DEFAULT,
             size=ButtonSize.SM,
@@ -703,11 +879,12 @@ class ModelTryoutWidget(ThemeSubscriberMixin, QWidget):
         left_layout.addWidget(self.files_tree)
 
         self.preview_box = MediaViewer(
-            placeholder='Drop image(s) here or click "Add Images..."',
+            placeholder='Drop image(s) or video(s) here or click "Add Images..."',
             parent=left_pane,
         )
         self.preview_box.files_dropped.connect(self.add_files)
         self.preview_box.zoom_changed.connect(lambda _z: self._update_bottom_status_label())
+        self.preview_box.tick_selected.connect(self._on_viewer_tick_selected)
         left_layout.addWidget(self.preview_box, stretch=1)
 
         splitter.addWidget(left_pane)
@@ -789,6 +966,17 @@ class ModelTryoutWidget(ThemeSubscriberMixin, QWidget):
 
         self.filter_card.setContentLayout(filter_outer)
         right_layout.addWidget(self.filter_card)
+
+        self.frame_scope_widget = QWidget(right_pane)
+        fs_row = QHBoxLayout(self.frame_scope_widget)
+        fs_row.setContentsMargins(0, 0, 0, 0)
+        fs_row.setSpacing(8)
+        fs_row.addWidget(QLabel("Sampled Frame:", self.frame_scope_widget))
+        self.frame_scope_combo = QComboBox(self.frame_scope_widget)
+        self.frame_scope_combo.currentIndexChanged.connect(self._on_frame_scope_changed)
+        fs_row.addWidget(self.frame_scope_combo, stretch=1)
+        self.frame_scope_widget.setVisible(False)
+        right_layout.addWidget(self.frame_scope_widget)
 
         tbl_bar = QHBoxLayout()
         tbl_bar.setSpacing(8)
@@ -1388,7 +1576,9 @@ class ModelTryoutWidget(ThemeSubscriberMixin, QWidget):
         return self.files_tree.indexOfTopLevelItem(cur)
 
     def _on_add_files_clicked(self) -> None:
-        paths_str, _ = QFileDialog.getOpenFileNames(self, "Select Image(s) for Model Tryout", "", _IMAGE_FILE_FILTER)
+        paths_str, _ = QFileDialog.getOpenFileNames(
+            self, "Select Image(s) or Video(s) for Model Tryout", "", _MEDIA_FILE_FILTER
+        )
         if paths_str:
             self.add_files([Path(p) for p in paths_str])
 
@@ -1398,28 +1588,14 @@ class ModelTryoutWidget(ThemeSubscriberMixin, QWidget):
 
         existing = {str(item.path) for item in self._items}
         added_any = False
-        rejected_videos: list[str] = []
 
         for raw_p in paths:
             p = raw_p.resolve()
-            if not p.is_file():
-                continue
-            if p.suffix.lower() in _KNOWN_VIDEO_EXTENSIONS:
-                rejected_videos.append(p.name)
-                continue
-            if str(p) in existing:
+            if not p.is_file() or str(p) in existing:
                 continue
             existing.add(str(p))
             self._items.append(_TryoutItem(path=p))
             added_any = True
-
-        if rejected_videos:
-            AppMessageDialog.information(
-                self,
-                "Video Files Not Yet Supported",
-                "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
-                informative_text="Skipped: " + ", ".join(rejected_videos[:5]),
-            )
 
         if added_any:
             cur = self._current_file_row()
@@ -1433,6 +1609,9 @@ class ModelTryoutWidget(ThemeSubscriberMixin, QWidget):
         removed = self._items.pop(row)
         key_str = str(removed.path)
         self._pixmap_cache.pop(key_str, None)
+        self._probe_cache.pop(key_str, None)
+        self._anim_cache.pop(key_str, None)
+        self._video_frame0_cache.pop(key_str, None)
         for cache_key in [k for k in self._raw_cache if k[0] == key_str]:
             self._raw_cache.pop(cache_key, None)
 
@@ -1444,8 +1623,14 @@ class ModelTryoutWidget(ThemeSubscriberMixin, QWidget):
         self._items.clear()
         self._raw_cache.clear()
         self._pixmap_cache.clear()
+        self._probe_cache.clear()
+        self._anim_cache.clear()
+        self._video_frame0_cache.clear()
+        self._preview_gen += 1
+        self._loading_preview_path = None
         self._refresh_file_list_statuses(select_row=None)
-        self.preview_box.set_mips(())
+        self.preview_box.clear()
+        self.frame_scope_widget.setVisible(False)
         self._table_model.clear()
         self._update_bottom_status_label()
         self._sync_action_buttons()
@@ -1469,15 +1654,15 @@ class ModelTryoutWidget(ThemeSubscriberMixin, QWidget):
 
         total = len(self._items)
         if total == 0:
-            self.bottom_status_lbl.setText("No images queued")
-            self.bottom_status_lbl.setToolTip("No images queued")
+            self.bottom_status_lbl.setText("No media queued")
+            self.bottom_status_lbl.setToolTip("No media queued")
             return
 
         active_key = self._loaded_key or self._current_model_key()
         done_n = sum(1 for it in self._items if (str(it.path), active_key) in self._raw_cache)
         err_n = sum(1 for it in self._items if it.status == "error")
         pend_n = max(0, total - done_n - err_n)
-        noun = "image" if total == 1 else "images"
+        noun = "file" if total == 1 else "files"
         queue_parts = [f"{total} {noun}"]
         if done_n:
             queue_parts.append(f"{done_n} inferred")
@@ -1491,15 +1676,27 @@ class ModelTryoutWidget(ThemeSubscriberMixin, QWidget):
         if 0 <= row < len(self._items):
             item = self._items[row]
             ps = str(item.path)
+            inf = self._raw_cache.get((ps, active_key))
+            probe = self._probe_cache.get(ps)
             if item.status == "error" and item.error_msg:
                 sections.append(f"Error: {item.error_msg}")
+            elif self._loading_preview_path == ps:
+                sections.append("Loading media preview...")
+            elif probe is not None and probe.kind in ("video", "animated_image"):
+                size_str = _format_bytes(item.path.stat().st_size) if item.path.exists() else "?"
+                meta_parts = [f"{probe.width}x{probe.height} {probe.format_name.upper()}", size_str]
+                if probe.duration_s is not None:
+                    meta_parts.append(f"{probe.duration_s:.1f}s")
+                meta_parts.append(f"{self.preview_box.zoom_percent()}%")
+                if inf is not None:
+                    dup_note = f" ({inf.duplicates_skipped} dup)" if inf.duplicates_skipped else ""
+                    meta_parts.append(f"{len(inf.frame_results)}/{inf.planned_frames} fr{dup_note}")
+                    meta_parts.append(f"{inf.elapsed_ms:.0f} ms")
+                sections.append(" · ".join(meta_parts))
             elif (cached_pix := self._pixmap_cache.get(ps)) is not None:
-                _mips, w, h, fmt, is_anim = cached_pix
+                _mips, w, h, fmt, _is_anim = cached_pix
                 size_str = _format_bytes(item.path.stat().st_size) if item.path.exists() else "?"
                 meta_parts = [f"{w}x{h} {fmt}", size_str, f"{self.preview_box.zoom_percent()}%"]
-                if is_anim:
-                    meta_parts.append("Animated (frame 0)")
-                inf = self._raw_cache.get((ps, active_key))
                 if inf is not None:
                     meta_parts.append(f"{inf.elapsed_ms:.0f} ms")
                 sections.append(" · ".join(meta_parts))
@@ -1521,13 +1718,19 @@ class ModelTryoutWidget(ThemeSubscriberMixin, QWidget):
             ps = str(item.path)
             cached = self._raw_cache.get((ps, active_key))
             if item.status == "running":
-                status_txt = "◌ Running..."
+                if item.progress_total > 1:
+                    status_txt = f"◌ {item.progress_done}/{item.progress_total} fr"
+                else:
+                    status_txt = "◌ Running..."
                 color = QColor(t.status_warning)
             elif item.status == "error":
                 status_txt = "▲ Error"
                 color = QColor(t.status_danger)
             elif cached is not None:
-                status_txt = f"● {cached.elapsed_ms:.0f} ms"
+                if cached.frame_results:
+                    status_txt = f"● {len(cached.frame_results)} fr · {cached.elapsed_ms:.0f} ms"
+                else:
+                    status_txt = f"● {cached.elapsed_ms:.0f} ms"
                 color = QColor(t.status_success)
             else:
                 status_txt = "○ Pending"
@@ -1559,8 +1762,12 @@ class ModelTryoutWidget(ThemeSubscriberMixin, QWidget):
         self._on_item_selected(row)
 
     def _on_item_selected(self, row: int) -> None:
+        self._preview_gen += 1
+        self._loading_preview_path = None
+
         if not (0 <= row < len(self._items)):
-            self.preview_box.set_mips(())
+            self.preview_box.clear()
+            self.frame_scope_widget.setVisible(False)
             self._table_model.clear()
             self._update_bottom_status_label()
             self._sync_action_buttons()
@@ -1568,22 +1775,94 @@ class ModelTryoutWidget(ThemeSubscriberMixin, QWidget):
 
         item = self._items[row]
         ps = str(item.path)
+        probe = self._probe_cache.get(ps)
 
-        cached_pix = self._pixmap_cache.get(ps)
-        if cached_pix is None:
-            try:
-                cached_pix = load_preview_pixmap(item.path)
-                self._pixmap_cache[ps] = cached_pix
-            except Exception as exc:
-                self.preview_box.set_mips((), placeholder="Preview unavailable:" + chr(10) + str(exc))
-                cached_pix = None
+        if probe is not None:
+            if probe.kind == "image" and (cached_pix := self._pixmap_cache.get(ps)) is not None:
+                self.preview_box.load_static_mips(cached_pix[0])
+                self._sync_frame_scope_for_current_item()
+                self._update_bottom_status_label()
+                self._reapply_filters()
+                self._sync_action_buttons()
+                return
+            if probe.kind == "animated_image" and (cached_anim := self._anim_cache.get(ps)) is not None:
+                self.preview_box.set_prepared_animated(item.path, *cached_anim)
+                self._sync_frame_scope_for_current_item()
+                self._update_bottom_status_label()
+                self._reapply_filters()
+                self._sync_action_buttons()
+                return
+            if probe.kind == "video" and ps in self._video_frame0_cache:
+                self.preview_box.set_prepared_video(
+                    item.path,
+                    probe=probe,
+                    frame0=self._video_frame0_cache[ps],
+                )
+                self._sync_frame_scope_for_current_item()
+                self._update_bottom_status_label()
+                self._reapply_filters()
+                self._sync_action_buttons()
+                return
 
-        if cached_pix is not None:
-            self.preview_box.set_mips(cached_pix[0])
-
+        self._loading_preview_path = ps
+        self.preview_box.show_loading(f"Loading {item.path.name}...")
+        self.frame_scope_widget.setVisible(False)
         self._update_bottom_status_label()
         self._reapply_filters()
         self._sync_action_buttons()
+
+        worker = _MediaPrepareWorker(self._preview_gen, item.path)
+        self._active_prepare_workers.add(worker)
+        worker.signals.ready.connect(self._on_media_prepared)
+        worker.signals.error.connect(self._on_media_prepare_error)
+        worker.signals.finished.connect(self._active_prepare_workers.discard)
+        QThreadPool.globalInstance().start(worker)
+
+    def _on_media_prepared(self, gen: int, path_str: str, probe: MediaProbe, payload: Any) -> None:
+        self._probe_cache[path_str] = probe
+        if probe.kind == "image":
+            qimgs, w, h, fmt, is_anim = payload
+            mips = tuple(QPixmap.fromImage(qi) for qi in qimgs)
+            self._pixmap_cache[path_str] = (mips, w, h, fmt, is_anim)
+        elif probe.kind == "animated_image":
+            qimgs, times_s, durations_ms = payload
+            pixmaps = [QPixmap.fromImage(qi) for qi in qimgs]
+            self._anim_cache[path_str] = (pixmaps, times_s, durations_ms)
+        else:
+            frame0 = QPixmap.fromImage(payload) if payload is not None else None
+            self._video_frame0_cache[path_str] = frame0
+
+        if gen != self._preview_gen or self._is_closing:
+            return
+        self._loading_preview_path = None
+        row = self._current_file_row()
+        if not (0 <= row < len(self._items)) or str(self._items[row].path) != path_str:
+            return
+
+        if probe.kind == "image":
+            self.preview_box.load_static_mips(self._pixmap_cache[path_str][0])
+        elif probe.kind == "animated_image":
+            self.preview_box.set_prepared_animated(self._items[row].path, *self._anim_cache[path_str])
+        else:
+            self.preview_box.set_prepared_video(
+                self._items[row].path,
+                probe=probe,
+                frame0=self._video_frame0_cache[path_str],
+            )
+
+        self._sync_frame_scope_for_current_item()
+        self._update_bottom_status_label()
+        self._reapply_filters()
+        self._sync_action_buttons()
+
+    def _on_media_prepare_error(self, gen: int, path_str: str, err_msg: str) -> None:
+        if gen != self._preview_gen or self._is_closing:
+            return
+        self._loading_preview_path = None
+        row = self._current_file_row()
+        if 0 <= row < len(self._items) and str(self._items[row].path) == path_str:
+            self.preview_box.clear(placeholder="Preview unavailable:" + chr(10) + err_msg)
+            self._update_bottom_status_label()
 
     def dragEnterEvent(self, event: QDragEnterEvent) -> None:
         mime = event.mimeData()
@@ -1632,6 +1911,12 @@ class ModelTryoutWidget(ThemeSubscriberMixin, QWidget):
         pending = [it for it in self._items if (str(it.path), key) not in self._raw_cache]
         self._start_inference(pending or list(self._items))
 
+    def _active_video_config(self) -> VideoConfig:
+        mode = self.filter_mode_combo.currentData() or "sandbox"
+        if mode == "hyvis_config" and self._config_provider is not None:
+            return self._config_provider().video
+        return VideoConfig(enabled=True)
+
     def _start_inference(self, targets: list[_TryoutItem]) -> None:
         if not targets or self._session is None or self._active_infer_worker is not None:
             return
@@ -1639,44 +1924,51 @@ class ModelTryoutWidget(ThemeSubscriberMixin, QWidget):
             AppMessageDialog.information(
                 self,
                 "Model Settings Changed",
-                'Model settings changed since loading. Click "Load Model" before running inference.',
+                "Model settings changed since loading. Click 'Load Model' before running inference.",
             )
             return
 
         for item in targets:
             item.status = "running"
             item.error_msg = ""
+            item.progress_done = 0
+            item.progress_total = 0
         self._refresh_file_list_statuses()
 
         self._active_infer_worker = _TryoutInferWorker(
             self._session,
             [it.path for it in targets],
+            video_cfg=self._active_video_config(),
             batch_size=self._selected_batch_size(),
             ffmpeg_fallback=self._ffmpeg_fallback_enabled(),
         )
+        self._active_infer_worker.signals.item_progress.connect(self._on_infer_item_progress)
         self._active_infer_worker.signals.item_done.connect(self._on_infer_item_done)
         self._active_infer_worker.signals.item_error.connect(self._on_infer_item_error)
         self._active_infer_worker.signals.finished.connect(self._on_infer_finished)
         self._sync_action_buttons()
         QThreadPool.globalInstance().start(self._active_infer_worker)
 
-    def _on_infer_item_done(self, path_str: str, raw_result: TagResult, elapsed_ms: float) -> None:
+    def _on_infer_item_progress(self, path_str: str, done_frames: int, planned_frames: int) -> None:
+        for idx, item in enumerate(self._items):
+            if str(item.path) == path_str:
+                item.progress_done = done_frames
+                item.progress_total = planned_frames
+                tw = self.files_tree.topLevelItem(idx)
+                if tw is not None and planned_frames > 1:
+                    tw.setText(1, f"◌ {done_frames}/{planned_frames} fr")
+                break
+
+    def _on_infer_item_done(self, path_str: str, payload: _CachedInference) -> None:
         if self._loaded_key is None:
             return
-        pix_info = self._pixmap_cache.get(path_str)
-        w, h, fmt, is_anim = (pix_info[1], pix_info[2], pix_info[3], pix_info[4]) if pix_info else (0, 0, "", False)
-        self._raw_cache[(path_str, self._loaded_key)] = _CachedInference(
-            raw_result=raw_result,
-            elapsed_ms=elapsed_ms,
-            width=w,
-            height=h,
-            fmt_name=fmt,
-            is_animated=is_anim,
-        )
+        self._raw_cache[(path_str, self._loaded_key)] = payload
         for item in self._items:
             if str(item.path) == path_str:
                 item.status = "done"
                 item.error_msg = ""
+                item.progress_done = len(payload.frame_results)
+                item.progress_total = payload.planned_frames
                 break
         self._refresh_file_list_statuses()
 
@@ -1746,7 +2038,58 @@ class ModelTryoutWidget(ThemeSubscriberMixin, QWidget):
 
     # region Filtering & Results Table
 
-    def _resolve_active_output_filter(self) -> tuple[OutputFilterConfig, str]:
+    def _sync_frame_scope_for_current_item(self) -> None:
+        row = self._current_file_row()
+        if not (0 <= row < len(self._items)) or self._loaded_key is None:
+            self.frame_scope_widget.setVisible(False)
+            self.preview_box.set_sampled_ticks((), None)
+            return
+
+        ps = str(self._items[row].path)
+        cached = self._raw_cache.get((ps, self._loaded_key))
+        if cached is None or not cached.frame_results:
+            self.frame_scope_widget.setVisible(False)
+            self.preview_box.set_sampled_ticks((), None)
+            return
+
+        ticks = tuple((fr.timestamp_s if fr.timestamp_s is not None else float(fr.index)) for fr in cached.frame_results)
+        self.preview_box.set_sampled_ticks(ticks, None)
+
+        self.frame_scope_combo.blockSignals(True)
+        self.frame_scope_combo.clear()
+        dup_note = f", {cached.duplicates_skipped} dup skipped" if cached.duplicates_skipped else ""
+        self.frame_scope_combo.addItem(
+            f"All Sampled Frames (Max · {len(cached.frame_results)} unique{dup_note})",
+            userData=None,
+        )
+        for idx, fr in enumerate(cached.frame_results):
+            if fr.timestamp_s is not None:
+                mins, secs = divmod(fr.timestamp_s, 60.0)
+                t_str = f"{int(mins)}:{secs:05.2f}"
+            else:
+                t_str = f"src #{fr.source_index}" if fr.source_index is not None else f"#{idx + 1}"
+            self.frame_scope_combo.addItem(f"Frame #{idx + 1} ({t_str})", userData=idx)
+        self.frame_scope_combo.setCurrentIndex(0)
+        self.frame_scope_combo.blockSignals(False)
+        self.frame_scope_widget.setVisible(True)
+
+    def _on_frame_scope_changed(self) -> None:
+        data = self.frame_scope_combo.currentData()
+        if data is None:
+            self.preview_box.set_active_tick_index(None)
+        else:
+            self.preview_box.seek_to_tick(int(data))
+        self._reapply_filters()
+
+    def _on_viewer_tick_selected(self, tick_idx: int) -> None:
+        target_combo_idx = self.frame_scope_combo.findData(tick_idx)
+        if target_combo_idx >= 0 and self.frame_scope_combo.currentIndex() != target_combo_idx:
+            self.frame_scope_combo.blockSignals(True)
+            self.frame_scope_combo.setCurrentIndex(target_combo_idx)
+            self.frame_scope_combo.blockSignals(False)
+            self._reapply_filters()
+
+    def _resolve_active_output_filter(self) -> tuple[OutputFilterConfig, VideoConfig, str]:
         mode = self.filter_mode_combo.currentData() or "sandbox"
 
         if mode == "hyvis_config" and self._config_provider is not None:
@@ -1763,8 +2106,8 @@ class ModelTryoutWidget(ThemeSubscriberMixin, QWidget):
                     if m_cfg.output_filter
                     else "Using Global Output Filter from HyVis."
                 )
-                return cfg.resolved_output_filter(m_cfg), note
-            return cfg.output_filter, "Using Global Output Filter from HyVis."
+                return cfg.resolved_output_filter(m_cfg), cfg.video, note
+            return cfg.output_filter, cfg.video, "Using Global Output Filter from HyVis."
 
         return (
             OutputFilterConfig(
@@ -1773,6 +2116,7 @@ class ModelTryoutWidget(ThemeSubscriberMixin, QWidget):
                 tag_level_threshold_relative_offset=float(self.sb_offset_spin.value()),
                 replace_underscores_with_spaces=self.sb_spaces_chk.isChecked(),
             ),
+            VideoConfig(enabled=True),
             "",
         )
 
@@ -1782,11 +2126,19 @@ class ModelTryoutWidget(ThemeSubscriberMixin, QWidget):
         self._reapply_filters()
 
     def _reapply_filters(self) -> None:
-        eff_filter, note = self._resolve_active_output_filter()
+        eff_filter, eff_video_cfg, note = self._resolve_active_output_filter()
+
+        row = self._current_file_row()
+        probe = self._probe_cache.get(str(self._items[row].path)) if 0 <= row < len(self._items) else None
+        is_multiframe = probe is not None and probe.kind in ("video", "animated_image")
+
+        if is_multiframe and self.filter_mode_combo.currentData() == "hyvis_config" and not eff_video_cfg.enabled:
+            warn = "Video & Animation processing is disabled in Active HyVis Config; previewing with its sampling settings."
+            note = f"{note}{chr(10)}{warn}" if note else warn
+
         self.filter_note_lbl.setText(note)
         self.filter_note_lbl.setVisible(bool(note))
 
-        row = self._current_file_row()
         if not (0 <= row < len(self._items)):
             self._table_model.clear()
             return
@@ -1801,10 +2153,17 @@ class ModelTryoutWidget(ThemeSubscriberMixin, QWidget):
             self._table_model.clear()
             return
 
+        raw_res = cached.raw_result
+        frame_sel = self.frame_scope_combo.currentData() if self.frame_scope_widget.isVisible() else None
+        if frame_sel is not None and 0 <= int(frame_sel) < len(cached.frame_results):
+            raw_res = cached.frame_results[int(frame_sel)].raw_result
+
+        apply_video_cfg = eff_video_cfg if (cached.media_kind in ("video", "animated_image") and eff_video_cfg.threshold_adjust_value != 0.0) else None
         rows, _emitted_count = _evaluate_tryout_rows(
             self._session,
-            cached.raw_result,
+            raw_res,
             eff_filter,
+            video_cfg=apply_video_cfg,
             include_dropped=self.show_dropped_chk.isChecked(),
         )
         self._table_model.set_rows(rows)
@@ -1857,6 +2216,7 @@ class ModelTryoutWidget(ThemeSubscriberMixin, QWidget):
         """Cancel any active inference and release loaded model weights."""
         self._is_closing = True
         self.session_drawer.shutdown()
+        self.preview_box.shutdown()
         self._config_refresh_timer.stop()
         self._transient_status_timer.stop()
         if self._session is not None and self._active_infer_worker is not None:

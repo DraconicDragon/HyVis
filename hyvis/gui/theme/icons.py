@@ -30,6 +30,11 @@ class AppIcon(StrEnum):
     ABOUT = "mdi6.information-outline"
     DELETE = "mdi6.delete"
     CANCEL = "mdi6.cancel"
+    PLAY = "mdi6.play"
+    PAUSE = "mdi6.pause"
+    REPEAT = "mdi6.repeat"
+    SKIP_PREV = "mdi6.skip-previous"
+    SKIP_NEXT = "mdi6.skip-next"
 
 
 def button_icon_colors(variant: ButtonVariant, tokens: ThemeTokens) -> tuple[str, str, str, str]:

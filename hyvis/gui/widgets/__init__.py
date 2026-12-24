@@ -10,8 +10,8 @@ from hyvis.gui.widgets.entity_editors import (
     PageQueryListEditor,
     TagServiceListEditor,
 )
-
 from hyvis.gui.widgets.list_editors import CategoryTagEditor, StringListEditor
+from hyvis.gui.widgets.media_viewer import MediaViewer, load_preview_pixmap, pil_to_qpixmap
 from hyvis.gui.widgets.path_picker import PathPickerMode, PathPickerWidget
 from hyvis.gui.widgets.rule_editors import (
     TagQueryListEditor,
@@ -29,6 +29,7 @@ __all__ = [
     "CategoryLimitEditor",
     "CategoryTagEditor",
     "KeyValueEditor",
+    "MediaViewer",
     "PageQueryListEditor",
     "PathPickerMode",
     "PathPickerWidget",
@@ -41,4 +42,6 @@ __all__ = [
     "TagSubsetCard",
     "TagSubsetListEditor",
     "ThresholdTableEditor",
+    "load_preview_pixmap",
+    "pil_to_qpixmap",
 ]
