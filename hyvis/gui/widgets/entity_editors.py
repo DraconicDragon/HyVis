@@ -236,7 +236,7 @@ class TagServiceListEditor(BaseStackedEntityEditor):
         self.writable_only = writable_only
         self._available_services: dict[str, str] = {}
         super().__init__(
-            empty_text="(No services selected — click '+ Add Service' below)",
+            empty_text="(No services selected)",
             add_btn_text="+ Add Service",
             offline_tooltip="Connect to Hydrus to select tag services",
             all_used_tooltip="All available tag services are already configured",
@@ -325,7 +325,7 @@ class PageQueryListEditor(BaseStackedEntityEditor):
     def __init__(self, parent: QWidget | None = None) -> None:
         self._available_pages: list[dict[str, Any]] = []
         super().__init__(
-            empty_text="(No page queries configured — click '+ Add Page Query' below)",
+            empty_text="(No page queries configured)",
             add_btn_text="+ Add Page Query",
             offline_tooltip="Connect to Hydrus with open media tabs to add page queries",
             all_used_tooltip="All open media tabs are already configured",

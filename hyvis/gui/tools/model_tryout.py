@@ -932,7 +932,7 @@ class ModelTryoutWidget(ThemeSubscriberMixin, QWidget):
         left_layout.addWidget(self.files_tree)
 
         self.preview_box = MediaViewer(
-            placeholder='Drop image(s) or video(s) here or click "Add Images..."',
+            placeholder='Drop images or videos here or click "Add Images..."',
             parent=left_pane,
         )
         self.preview_box.files_dropped.connect(self.add_files)
@@ -1717,7 +1717,7 @@ class ModelTryoutWidget(ThemeSubscriberMixin, QWidget):
 
     def _on_add_files_clicked(self) -> None:
         paths_str, _ = QFileDialog.getOpenFileNames(
-            self, "Select Image(s) or Video(s) for Model Tryout", "", _MEDIA_FILE_FILTER
+            self, "Select Images or Videos for Model Tryout", "", _MEDIA_FILE_FILTER
         )
         if paths_str:
             self.add_files([Path(p) for p in paths_str])

@@ -132,7 +132,7 @@ class HydrusPage(BaseConfigPage):
             show_condition=True,
             theme=CardTheme.SUCCESS,
             add_btn_text="+ Add Additional Tags Rule",
-            empty_text="(No additional tags configured — click '+ Add Additional Tags Rule' below)",
+            empty_text="(No custom tags to add configured)",
             parent=self,
         )
         self.add_tags_editor.changed.connect(self.emit_changed)
@@ -155,7 +155,7 @@ class HydrusPage(BaseConfigPage):
             show_condition=True,
             theme=CardTheme.DANGER,
             add_btn_text="+ Add Cleanup Tags Rule",
-            empty_text="(No cleanup tags configured — click '+ Add Cleanup Tags Rule' below)",
+            empty_text="(No tags clean up configured)",
             parent=self,
         )
         self.rem_tags_editor.changed.connect(self.emit_changed)

@@ -146,7 +146,7 @@ class TagSubsetListEditor(QWidget):
 
         # 2. Empty placeholder
         self.empty_label = SemanticLabel(
-            "(No joint subset limits configured — click '+ Add Subset Group' below)", parent=self
+            "(No joint subset limits configured)", parent=self
         )
         self.empty_label.setStyleSheet("font-style: italic; padding: 4px;")
         layout.addWidget(self.empty_label)
@@ -458,7 +458,7 @@ class TagRuleListEditor(QWidget):
         show_system_predicates: bool = False,
         theme: CardTheme = CardTheme.DEFAULT,
         add_btn_text: str = "+ Add Rule",
-        empty_text: str = "(No rules configured — click button below)",
+        empty_text: str = "(No rules configured)",
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
@@ -598,7 +598,7 @@ class TagQueryListEditor(TagRuleListEditor):
             show_system_predicates=True,
             theme=CardTheme.INFO,
             add_btn_text="+ Add Tag Query",
-            empty_text="(No tag queries configured — click '+ Add Tag Query' below)",
+            empty_text="(No tag queries configured)",
             parent=parent,
         )
 
