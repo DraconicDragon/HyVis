@@ -24,9 +24,10 @@ from PySide6.QtGui import (
     QPixmap,
     QWheelEvent,
 )
-from PySide6.QtWidgets import QFrame, QHBoxLayout, QSizePolicy, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QFrame, QHBoxLayout, QMenu, QSizePolicy, QVBoxLayout, QWidget
 
 from hyvis.gui.base_widgets import AppButton, Divider, SemanticLabel
+from hyvis.gui.settings import MediaScalingMode, get_gui_settings, settings_signals
 from hyvis.gui.theme import AppIcon, ButtonSize, ButtonVariant, TextRole, ThemeSubscriberMixin
 
 if TYPE_CHECKING:
@@ -497,6 +498,11 @@ class MediaViewer(ThemeSubscriberMixin, QFrame):
         self._pan_y: float = 0.0
         self._dragging: bool = False
         self._drag_start = QPointF()
+        self._nearest_scaling: bool = get_gui_settings().media_viewer_scaling == MediaScalingMode.NEAREST
+        self._scaling_overridden: bool = False
+        settings_signals.media_viewer_scaling_changed.connect(self._on_default_scaling_pref_changed)
+        self.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.customContextMenuRequested.connect(self._on_context_menu)
 
         # Playback state
         self._duration_s: float = 0.0
@@ -997,7 +1003,37 @@ class MediaViewer(ThemeSubscriberMixin, QFrame):
         fit = min(sw / self._img_w, sh / self._img_h, 1.0)
         return self._img_w * fit, self._img_h * fit, fit
 
+    def _on_default_scaling_pref_changed(self, mode: str) -> None:
+        if not self._scaling_overridden:
+            self._nearest_scaling = mode == MediaScalingMode.NEAREST.value
+            self.update()
+
+    def _on_context_menu(self, pos: Any) -> None:
+        menu = QMenu(self)
+        nearest_act = menu.addAction("Nearest-Neighbor Scaling (Exact Pixels)")
+        nearest_act.setCheckable(True)
+        nearest_act.setChecked(self._nearest_scaling)
+        menu.addSeparator()
+        fit_act = menu.addAction("Fit to Window")
+        actual_act = menu.addAction("Actual Size (100%)")
+        fit_act.setEnabled(bool(self._mips))
+        actual_act.setEnabled(bool(self._mips))
+        chosen = menu.exec_(self.mapToGlobal(pos))
+        if chosen == nearest_act:
+            self._nearest_scaling = nearest_act.isChecked()
+            self._scaling_overridden = True
+            self.update()
+        elif chosen == fit_act:
+            self.reset_fit()
+        elif chosen == actual_act:
+            self.set_actual_size()
+
+    def _max_scale_limit(self, fit: float) -> float:
+        return max(32.0, 32.0 / max(fit, 1e-4))
+
     def _select_mip(self, draw_w: float, draw_h: float) -> QPixmap:
+        if self._nearest_scaling:
+            return self._mips[0]
         dpr = max(1.0, float(self.devicePixelRatioF()))
         need_w = draw_w * dpr
         need_h = draw_h * dpr
@@ -1023,7 +1059,7 @@ class MediaViewer(ThemeSubscriberMixin, QFrame):
         _, _, fit = self._base_box()
         if fit <= 0.0:
             return
-        self._scale = min(20.0, max(1.0, 1.0 / fit)) if fit < 0.99 else 2.0
+        self._scale = min(self._max_scale_limit(fit), max(1.0, 1.0 / fit)) if fit < 0.99 else 2.0
         self._pan_x = 0.0
         self._pan_y = 0.0
         self.update()
@@ -1048,7 +1084,7 @@ class MediaViewer(ThemeSubscriberMixin, QFrame):
 
         painter = QPainter(self)
         painter.setClipRect(QRectF(2.0, 2.0, max(1.0, self.width() - 4.0), max(1.0, stage_h - 4.0)))
-        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
+        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, not self._nearest_scaling)
         painter.drawPixmap(target, pix, QRectF(pix.rect()))
 
     def resizeEvent(self, event: Any) -> None:
@@ -1071,9 +1107,10 @@ class MediaViewer(ThemeSubscriberMixin, QFrame):
         cursor_x = event.position().x() - (self.width() / 2.0)
         cursor_y = event.position().y() - (stage_h / 2.0)
 
+        _, _, fit = self._base_box()
         old_scale = self._scale
         factor = 1.16 ** (delta / 120.0)
-        next_scale = min(20.0, max(0.2, old_scale * factor))
+        next_scale = min(self._max_scale_limit(fit), max(0.1, old_scale * factor))
         ratio = next_scale / old_scale
 
         self._pan_x = cursor_x - (cursor_x - self._pan_x) * ratio

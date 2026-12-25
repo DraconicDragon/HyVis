@@ -23,6 +23,7 @@ class SettingsSignals(QObject):
     """Global broadcast signals for runtime GUI preferences."""
 
     spinbox_format_changed = Signal(int, float)  # (decimals, step)
+    media_viewer_scaling_changed = Signal(str)  # "smooth" | "nearest"
 
 
 settings_signals = SettingsSignals()
@@ -67,6 +68,11 @@ def get_session_tmp_path() -> Path:
 # region Settings Model
 
 
+class MediaScalingMode(StrEnum):
+    SMOOTH = "smooth"
+    NEAREST = "nearest"
+
+
 class StartupBehavior(StrEnum):
     TEMPLATE = "template"  # Load built-in clean default template
     CUSTOM_PRESET = "custom_preset"  # Load user's specified default config file
@@ -94,6 +100,7 @@ class GuiSettings(BaseModel):
     # UI Preferences
     spinbox_decimals: int = 2
     spinbox_step: float = 0.01
+    media_viewer_scaling: MediaScalingMode = MediaScalingMode.SMOOTH
 
     # Advisory / One-time notices
     tryout_hf_cache_notice_seen: bool = False
@@ -161,6 +168,7 @@ def save_gui_settings(settings: GuiSettings) -> bool:
 
         # Broadcast updated precision and stepping to all live inputs
         settings_signals.spinbox_format_changed.emit(settings.spinbox_decimals, settings.spinbox_step)
+        settings_signals.media_viewer_scaling_changed.emit(settings.media_viewer_scaling.value)
         return True
     except Exception as exc:
         logger.error("Failed to save GUI settings: %s", exc)

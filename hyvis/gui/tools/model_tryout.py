@@ -29,7 +29,7 @@ from PySide6.QtCore import (
     QTimer,
     Signal,
 )
-from PySide6.QtGui import QColor, QDragEnterEvent, QDropEvent, QMouseEvent, QPixmap
+from PySide6.QtGui import QColor, QDragEnterEvent, QDropEvent, QKeySequence, QMouseEvent, QPixmap, QShortcut
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
@@ -827,7 +827,7 @@ class ModelTryoutWidget(ThemeSubscriberMixin, QWidget):
 
         files_bar = QHBoxLayout()
         files_bar.setSpacing(6)
-        files_bar.addWidget(QLabel("<b>Test Files</b>", left_pane))
+        files_bar.addWidget(QLabel("<b>Files</b>", left_pane))
         files_bar.addStretch(1)
 
         self.add_files_btn = AppButton(
@@ -868,13 +868,15 @@ class ModelTryoutWidget(ThemeSubscriberMixin, QWidget):
         self.files_tree.setRootIsDecorated(False)
         self.files_tree.setUniformRowHeights(True)
         self.files_tree.setColumnCount(2)
-        self.files_tree.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+        self.files_tree.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
         self.files_tree.setTextElideMode(Qt.TextElideMode.ElideMiddle)
         f_hdr = self.files_tree.header()
         f_hdr.setStretchLastSection(False)
         f_hdr.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
         f_hdr.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
         self.files_tree.currentItemChanged.connect(self._on_tree_current_changed)
+        self.files_tree.itemSelectionChanged.connect(self._sync_action_buttons)
+        QShortcut(QKeySequence.StandardKey.Delete, self.files_tree, self._on_remove_selected_file, context=Qt.ShortcutContext.WidgetShortcut)
         install_smooth_scroll(self.files_tree)
         left_layout.addWidget(self.files_tree)
 
@@ -1575,6 +1577,13 @@ class ModelTryoutWidget(ThemeSubscriberMixin, QWidget):
             return -1
         return self.files_tree.indexOfTopLevelItem(cur)
 
+    def _selected_file_rows(self) -> list[int]:
+        rows = [self.files_tree.indexOfTopLevelItem(it) for it in self.files_tree.selectedItems()]
+        rows = sorted({r for r in rows if 0 <= r < len(self._items)})
+        if not rows and 0 <= (cur := self._current_file_row()) < len(self._items):
+            return [cur]
+        return rows
+
     def _on_add_files_clicked(self) -> None:
         paths_str, _ = QFileDialog.getOpenFileNames(
             self, "Select Image(s) or Video(s) for Model Tryout", "", _MEDIA_FILE_FILTER
@@ -1598,24 +1607,25 @@ class ModelTryoutWidget(ThemeSubscriberMixin, QWidget):
             added_any = True
 
         if added_any:
-            cur = self._current_file_row()
-            self._refresh_file_list_statuses(select_row=max(cur, 0))
+            self._refresh_file_list_statuses(select_row=len(self._items) - 1)
             self._sync_action_buttons()
 
     def _on_remove_selected_file(self) -> None:
-        row = self._current_file_row()
-        if not (0 <= row < len(self._items)):
+        rows = self._selected_file_rows()
+        if not rows:
             return
-        removed = self._items.pop(row)
-        key_str = str(removed.path)
-        self._pixmap_cache.pop(key_str, None)
-        self._probe_cache.pop(key_str, None)
-        self._anim_cache.pop(key_str, None)
-        self._video_frame0_cache.pop(key_str, None)
-        for cache_key in [k for k in self._raw_cache if k[0] == key_str]:
-            self._raw_cache.pop(cache_key, None)
+        first_row = rows[0]
+        for row in reversed(rows):
+            removed = self._items.pop(row)
+            key_str = str(removed.path)
+            self._pixmap_cache.pop(key_str, None)
+            self._probe_cache.pop(key_str, None)
+            self._anim_cache.pop(key_str, None)
+            self._video_frame0_cache.pop(key_str, None)
+            for cache_key in [k for k in self._raw_cache if k[0] == key_str]:
+                self._raw_cache.pop(cache_key, None)
 
-        next_row = min(row, len(self._items) - 1)
+        next_row = min(first_row, len(self._items) - 1)
         self._refresh_file_list_statuses(select_row=next_row if next_row >= 0 else None)
         self._sync_action_buttons()
 
@@ -1727,10 +1737,11 @@ class ModelTryoutWidget(ThemeSubscriberMixin, QWidget):
                 status_txt = "▲ Error"
                 color = QColor(t.status_danger)
             elif cached is not None:
+                ms_str = f"{cached.elapsed_ms:.1f} ms" if cached.elapsed_ms < 10.0 else f"{cached.elapsed_ms:.0f} ms"
                 if cached.frame_results:
-                    status_txt = f"● {len(cached.frame_results)} fr · {cached.elapsed_ms:.0f} ms"
+                    status_txt = f"● {len(cached.frame_results)} fr · {ms_str}"
                 else:
-                    status_txt = f"● {cached.elapsed_ms:.0f} ms"
+                    status_txt = f"● {ms_str}"
                 color = QColor(t.status_success)
             else:
                 status_txt = "○ Pending"
@@ -1738,7 +1749,14 @@ class ModelTryoutWidget(ThemeSubscriberMixin, QWidget):
 
             tw_item = QTreeWidgetItem([item.path.name, status_txt])
             tw_item.setToolTip(0, item.error_msg or ps)
-            tw_item.setToolTip(1, item.error_msg or status_txt)
+            if item.error_msg:
+                col1_tip = item.error_msg
+            elif cached is not None and cached.frame_results:
+                dup_tip = f", {cached.duplicates_skipped} duplicate(s) skipped" if cached.duplicates_skipped else ""
+                col1_tip = f"{len(cached.frame_results)}/{cached.planned_frames} frame(s) inferred{dup_tip} in {cached.elapsed_ms:.1f} ms"
+            else:
+                col1_tip = status_txt
+            tw_item.setToolTip(1, col1_tip)
             tw_item.setTextAlignment(1, int(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter))
             tw_item.setForeground(1, color)
             self.files_tree.addTopLevelItem(tw_item)
@@ -1749,8 +1767,12 @@ class ModelTryoutWidget(ThemeSubscriberMixin, QWidget):
                 self.files_tree.setCurrentItem(target_item)
         self.files_tree.blockSignals(False)
 
-        self._update_bottom_status_label()
-        self._on_item_selected(self._current_file_row())
+        if select_row is not None or not self._items:
+            self._on_item_selected(self._current_file_row())
+        else:
+            self._sync_frame_scope_for_current_item()
+            self._update_bottom_status_label()
+            self._reapply_filters()
 
     def _on_tree_current_changed(
         self,
@@ -1900,9 +1922,9 @@ class ModelTryoutWidget(ThemeSubscriberMixin, QWidget):
         return True
 
     def _on_run_selected_clicked(self) -> None:
-        row = self._current_file_row()
-        if 0 <= row < len(self._items):
-            self._start_inference([self._items[row]])
+        rows = self._selected_file_rows()
+        if rows:
+            self._start_inference([self._items[r] for r in rows])
 
     def _on_run_all_clicked(self) -> None:
         if not self._items:
@@ -1999,7 +2021,8 @@ class ModelTryoutWidget(ThemeSubscriberMixin, QWidget):
         inferring = self._active_infer_worker is not None
         has_session = self._session is not None and self._loaded_key == self._current_model_key()
         has_files = bool(self._items)
-        has_sel = 0 <= self._current_file_row() < len(self._items)
+        sel_rows = self._selected_file_rows()
+        has_sel = bool(sel_rows)
 
         self.model_id_combo.setEnabled(not loading and not inferring)
         self.config_preset_combo.setEnabled(not loading and not inferring)
@@ -2028,7 +2051,12 @@ class ModelTryoutWidget(ThemeSubscriberMixin, QWidget):
         elif not has_files:
             sel_tip = all_tip = "Add one or more images first."
         else:
-            sel_tip = "Run inference on the selected image." if has_sel else "Select an image in Test Files first."
+            if len(sel_rows) > 1:
+                sel_tip = f"Run inference on {len(sel_rows)} selected files."
+            elif has_sel:
+                sel_tip = "Run inference on the selected file."
+            else:
+                sel_tip = "Select an image or video in Files first."
             all_tip = "Run inference on all pending images (or re-run all if already inferred)."
 
         self.run_selected_btn.setToolTip(sel_tip)

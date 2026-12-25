@@ -24,6 +24,7 @@ from PySide6.QtWidgets import (
 from hyvis.gui.base_widgets import AppButton, Divider, SmoothScrollArea
 from hyvis.gui.settings import (
     GuiSettings,
+    MediaScalingMode,
     StartupBehavior,
     get_gui_settings,
     save_gui_settings,
@@ -187,6 +188,20 @@ class PreferencesDialog(QDialog):
         self.appearance_card.setContentLayout(appearance_layout)
         layout.addWidget(self.appearance_card)
 
+        # region Media Viewer
+        self.media_card = SectionCard("Media Viewer", parent=container)
+        media_layout = QFormLayout()
+        media_layout.setSpacing(8)
+
+        self.scaling_combo = QComboBox(container)
+        self.scaling_combo.addItem("Smooth (Bilinear / Lanczos)", userData=MediaScalingMode.SMOOTH)
+        self.scaling_combo.addItem("Nearest Neighbor (Exact Pixels)", userData=MediaScalingMode.NEAREST)
+        self.scaling_combo.setToolTip("Default resampling method used when zooming or scaling images and videos in Media Viewer.")
+        media_layout.addRow("Default Scaling:", self.scaling_combo)
+
+        self.media_card.setContentLayout(media_layout)
+        layout.addWidget(self.media_card)
+
         # region Dev Options
         self.dev_card = SectionCard("Developer", parent=container)
         dev_layout = QFormLayout()
@@ -259,6 +274,10 @@ class PreferencesDialog(QDialog):
 
         # Appearance
         self._sync_appearance_combos(self._initial_theme, self._initial_accent)
+
+        # Media Viewer
+        sc_idx = self.scaling_combo.findData(self.settings.media_viewer_scaling)
+        self.scaling_combo.setCurrentIndex(max(sc_idx, 0))
 
         # Developer
         self.dev_discard_chk.setChecked(self.settings.dev_auto_discard_unsaved)
@@ -361,6 +380,7 @@ class PreferencesDialog(QDialog):
 
         self.settings.spinbox_decimals = self.decimals_spin.value()
         self.settings.spinbox_step = float(self.step_spin.value())
+        self.settings.media_viewer_scaling = self.scaling_combo.currentData() or MediaScalingMode.SMOOTH
 
         self.settings.dev_auto_discard_unsaved = self.dev_discard_chk.isChecked()
 
