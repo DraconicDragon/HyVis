@@ -947,9 +947,7 @@ class ModelsPage(BaseConfigPage):
 
         target_var = avail.variants[0]
         catalog_ids = set(getattr(target_var, "catalog_artifact_ids", ()))
-        artifacts = [
-            a for a in target_var.artifacts if getattr(a, "required", True) or a.id in catalog_ids
-        ]
+        artifacts = [a for a in target_var.artifacts if getattr(a, "required", True) or a.id in catalog_ids]
         required_artifacts = [a for a in target_var.artifacts if getattr(a, "required", True)]
         catalog_artifacts = [a for a in target_var.artifacts if a.id in catalog_ids]
 
@@ -1134,7 +1132,8 @@ class ModelsPage(BaseConfigPage):
         if can_view_tags:
             self.view_tags_btn.setToolTip("Open the tag catalog viewer window for this model.")
         elif catalog_artifacts:
-            self.view_tags_btn.setToolTip("Click 'Download Tags' or 'Download Model' first to inspect tags.")
+            self.view_tags_btn.setToolTip("Click 'Download Tags' first to inspect tags.")
+            # self.view_tags_btn.setToolTip("Click 'Download Tags' or 'Download Model' first to inspect tags.")
         else:
             self.view_tags_btn.setToolTip("This model embeds its tag catalog in weights; download the model first.")
 
@@ -1168,7 +1167,9 @@ class ModelsPage(BaseConfigPage):
                 elif all_catalog_local or is_fully_cached:
                     self.download_tags_btn.setToolTip("Tag catalog files are already cached locally.")
                 else:
-                    self.download_tags_btn.setToolTip("Download only the lightweight tag catalog files (skips weights).")
+                    self.download_tags_btn.setToolTip(
+                        "Download only the lightweight tag catalog files (skips weights)."
+                    )
 
                 self.download_model_btn.setEnabled((not is_fully_cached) and not busy_downloading)
                 self.download_model_btn.setToolTip(
@@ -1187,11 +1188,14 @@ class ModelsPage(BaseConfigPage):
                 elif has_remote_estimates:
                     self.download_summary_lbl.setText(
                         f"Total to download: ~{_format_bytes(total_missing_bytes)}. "
-                        "Click 'Download Model' to pre-fetch, or let inference download automatically."
+                        "HyVis downloads automatically during inference after launch."
+                        #"Click 'Download Model' to pre-fetch, or let inference download automatically."
                     )
                 else:
                     self.download_summary_lbl.setText(
-                        "Download size unknown. Click 'Download Model' to pre-fetch, or let inference download automatically."
+                        "Download size unknown. "
+                        "HyVis downloads automatically during inference after launch."
+                        #"Click 'Download Model' to pre-fetch, or let inference download automatically."
                     )
 
     def _get_effective_repo_id(self, model_id: str, variant_id: str | None = None) -> str:
@@ -1310,9 +1314,7 @@ class ModelsPage(BaseConfigPage):
         model_id = self.model_id_combo.currentText().strip()
         self._update_availability(model_id)
         label = "Tag catalog download" if action_kind == "download_tags" else "Model download"
-        self.download_summary_lbl.setText(
-            f"<span style='color: {self.tokens.status_danger};'>{label} failed.</span>"
-        )
+        self.download_summary_lbl.setText(f"<span style='color: {self.tokens.status_danger};'>{label} failed.</span>")
         AppMessageDialog.warning(
             self,
             f"{label} Failed",
