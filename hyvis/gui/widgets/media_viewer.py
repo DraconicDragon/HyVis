@@ -815,6 +815,8 @@ class MediaViewer(ThemeSubscriberMixin, QFrame):
             return
         if self._active_tick_idx is not None and self._active_tick_idx + 1 < len(self._sampled_ticks_s):
             target_idx = self._active_tick_idx + 1
+        elif self._active_tick_idx is None and self._position_s <= self._sampled_ticks_s[0] + 0.02:
+            target_idx = 0
         else:
             candidates = [i for i, t in enumerate(self._sampled_ticks_s) if t > self._position_s + 0.08]
             target_idx = candidates[0] if candidates else len(self._sampled_ticks_s) - 1
