@@ -261,6 +261,8 @@ class MainWindow(ThemeSubscriberMixin, QMainWindow):
         self._flash_states: dict[QWidget, tuple[Any, QTimer]] = {}
         self._manual_connect_requested: bool = False
         self._tryout_dialog: ModelTryoutDialog | None = None
+        self._tryout_mem_notice_shown: bool = False
+        self._tryout_ever_loaded_model: bool = False
 
         self.setWindowTitle("HyVis Configurator")
         self.setMinimumSize(540, 374)
@@ -819,12 +821,31 @@ class MainWindow(ThemeSubscriberMixin, QMainWindow):
             self.gui_settings.tryout_hf_cache_notice_seen = True
             save_gui_settings(self.gui_settings)
 
+        if self.gui_settings.show_tryout_memory_notice and not self._tryout_mem_notice_shown:
+            mem_dlg = AppMessageDialog(
+                "Model Tryout Memory Note",
+                "Loading a model in Tryout keeps PyTorch / ONNX libraries in GUI memory until HyVis Configurator is closed.",
+                informative_text=(
+                    "Clicking 'Unload' frees model weights, while +-500 MB of driver/runtime memory stays allocated by the GUI process."
+                    "If RAM / VRAM is tight when running inference, close HyVis Configurator after launching in terminal."
+                ),
+                icon=MessageIcon.INFO,
+                checkbox_text="Don't show this reminder again",
+                parent=self,
+            )
+            mem_dlg.exec()
+            self._tryout_mem_notice_shown = True
+            if mem_dlg.is_checked():
+                self.gui_settings.show_tryout_memory_notice = False
+                save_gui_settings(self.gui_settings)
+
         dlg = ModelTryoutDialog(
             config_provider=self._get_live_config_snapshot,
             initial_model_index=target_idx,
             parent=self,
         )
         self._tryout_dialog = dlg
+        dlg.tryout_widget.model_loaded.connect(lambda: setattr(self, "_tryout_ever_loaded_model", True))
         dlg.finished.connect(lambda _res: setattr(self, "_tryout_dialog", None))
         dlg.show()
 
@@ -1369,8 +1390,14 @@ class MainWindow(ThemeSubscriberMixin, QMainWindow):
             return
 
         assert self.state.current_path is not None
-        dialog = LaunchDialog(self.state.config, self.state.current_path, self)
-        dialog.exec()
+        dialog = LaunchDialog(
+            self.state.config,
+            self.state.current_path,
+            self,
+            has_lingering_tryout_memory=self._tryout_ever_loaded_model,
+        )
+        if dialog.exec() == QDialog.DialogCode.Accepted and dialog.close_gui_after_launch:
+            QTimer.singleShot(0, self.close)
 
     def closeEvent(self, event) -> None:
         if self.state.is_dirty:

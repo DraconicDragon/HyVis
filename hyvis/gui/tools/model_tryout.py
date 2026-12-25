@@ -8,6 +8,7 @@ import gc
 import logging
 import sys
 import time
+from collections import OrderedDict
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from enum import Enum
@@ -44,6 +45,7 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QMenu,
     QSizePolicy,
+    QSpinBox,
     QSplitter,
     QTableView,
     QTreeWidget,
@@ -145,6 +147,54 @@ def _format_bytes(num_bytes: int) -> str:
     if num_bytes < 1024**3:
         return f"{num_bytes / (1024**2):.1f} MB"
     return f"{num_bytes / (1024**3):.2f} GB"
+
+
+class _BoundedMediaCache:
+    """Size- and count-bounded LRU cache using OrderedDict."""
+
+    def __init__(self, *, max_items: int, max_bytes: int) -> None:
+        self._max_items = max(1, int(max_items))
+        self._max_bytes = max(1, int(max_bytes))
+        self._entries: OrderedDict[str, tuple[Any, int]] = OrderedDict()
+        self._total_bytes: int = 0
+
+    def get(self, key: str) -> Any | None:
+        item = self._entries.get(key)
+        if item is None:
+            return None
+        self._entries.move_to_end(key)
+        return item[0]
+
+    def __contains__(self, key: str) -> bool:
+        return key in self._entries
+
+    def put(self, key: str, value: Any, nbytes: int) -> None:
+        size = max(0, int(nbytes))
+        if key in self._entries:
+            _old_val, old_sz = self._entries.pop(key)
+            self._total_bytes -= old_sz
+        self._entries[key] = (value, size)
+        self._total_bytes += size
+        while len(self._entries) > 1 and (
+            len(self._entries) > self._max_items or self._total_bytes > self._max_bytes
+        ):
+            _k, (_evicted, ev_sz) = self._entries.popitem(last=False)
+            self._total_bytes -= ev_sz
+
+    def pop(self, key: str, default: Any = None) -> Any:
+        item = self._entries.pop(key, None)
+        if item is not None:
+            self._total_bytes -= item[1]
+            return item[0]
+        return default
+
+    def clear(self) -> None:
+        self._entries.clear()
+        self._total_bytes = 0
+
+
+def _qpixmaps_bytes(pixmaps: Sequence[QPixmap]) -> int:
+    return sum(max(0, px.width() * px.height() * 4) for px in pixmaps if not px.isNull())
 
 
 def _slice_raw_result(raw_result: TagResult, min_score: float) -> TagResult:
@@ -713,6 +763,7 @@ class ModelTryoutWidget(ThemeSubscriberMixin, QWidget):
     """Reusable multi-image model inference & filter sandbox widget."""
 
     session_changed = Signal()
+    model_loaded = Signal()
 
     def __init__(
         self,
@@ -734,10 +785,10 @@ class ModelTryoutWidget(ThemeSubscriberMixin, QWidget):
 
         self._items: list[_TryoutItem] = []
         self._raw_cache: dict[tuple[str, ModelKey], _CachedInference] = {}
-        self._pixmap_cache: dict[str, tuple[tuple[QPixmap, ...], int, int, str, bool]] = {}
+        self._pixmap_cache = _BoundedMediaCache(max_items=10, max_bytes=100 * 1024 * 1024)
         self._probe_cache: dict[str, MediaProbe] = {}
-        self._anim_cache: dict[str, tuple[list[QPixmap], list[float], list[int]]] = {}
-        self._video_frame0_cache: dict[str, QPixmap | None] = {}
+        self._anim_cache = _BoundedMediaCache(max_items=2, max_bytes=100 * 1024 * 1024)
+        self._video_frame0_cache = _BoundedMediaCache(max_items=8, max_bytes=32 * 1024 * 1024)
         self._preview_gen: int = 0
         self._loading_preview_path: str | None = None
         self._active_prepare_workers: set[_MediaPrepareWorker] = set()
@@ -1060,6 +1111,20 @@ class ModelTryoutWidget(ThemeSubscriberMixin, QWidget):
         self.bottom_status_lbl.setMinimumWidth(0)
         action_bar.addWidget(self.bottom_status_lbl, stretch=1)
 
+        self.batch_lbl = QLabel("Batch:", bottom_bar_widget)
+        action_bar.addWidget(self.batch_lbl)
+
+        self.batch_spin = QSpinBox(bottom_bar_widget)
+        self.batch_spin.setRange(1, 16384)
+        self.batch_spin.setValue(1)
+        self.batch_spin.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.batch_spin.setToolTip(
+            "Max images or video frames processed per forward pass (1-16384)."
+            + chr(10)
+            + "Independent of your main Models configuration."
+        )
+        action_bar.addWidget(self.batch_spin)
+
         self.cancel_infer_btn = AppButton(
             "Cancel Run",
             icon=AppIcon.CANCEL,
@@ -1114,9 +1179,18 @@ class ModelTryoutWidget(ThemeSubscriberMixin, QWidget):
         self.config_preset_combo = QComboBox(drawer_frame)
         self.config_preset_combo.currentIndexChanged.connect(self._on_config_preset_changed)
         form.addRow(self.config_preset_lbl, self.config_preset_combo)
+
+        self.config_preset_hint = SemanticLabel(
+            "Synced with Models page; editing below switches to Custom.",
+            role=TextRole.MUTED,
+            parent=drawer_frame,
+            word_wrap=False,
+        )
+        form.addRow("", self.config_preset_hint)
         if self._config_provider is None:
             self.config_preset_lbl.setVisible(False)
             self.config_preset_combo.setVisible(False)
+            self.config_preset_hint.setVisible(False)
 
         self.model_id_combo = QComboBox(drawer_frame)
         self.model_id_combo.setEditable(True)
@@ -1208,13 +1282,45 @@ class ModelTryoutWidget(ThemeSubscriberMixin, QWidget):
             self.model_id_combo.addItems(["wd-swinv2-v3", "wd-eva02-large-v3", "jtp-3", "taggerine"])
         self.model_id_combo.blockSignals(False)
 
+    @staticmethod
+    def _model_cfg_key(model_cfg: Any) -> ModelKey:
+        raw_b = str(model_cfg.backend).strip().lower() if model_cfg.backend else ""
+        norm_b = None if raw_b in ("", "auto") else raw_b
+        return (
+            str(model_cfg.model_id).strip(),
+            str(model_cfg.variant_id) if model_cfg.variant_id else None,
+            norm_b,
+            str(model_cfg.device or "auto").strip() or "auto",
+            str(model_cfg.precision or "auto").strip() or "auto",
+            str(model_cfg.source).strip() or None,
+        )
+
+    def _update_preset_hint_visibility(self) -> None:
+        if not hasattr(self, "config_preset_hint"):
+            return
+        show = self._config_provider is not None and self._selected_model_index is not None
+        self.config_preset_hint.setVisible(show)
+        if hasattr(self, "session_drawer"):
+            QTimer.singleShot(0, self.session_drawer.reposition)
+
+    def _mark_custom_preset_if_needed(self) -> None:
+        if self._is_syncing_ui or self._config_provider is None:
+            return
+        if self._selected_model_index is not None:
+            self._selected_model_index = None
+            self.config_preset_combo.blockSignals(True)
+            self.config_preset_combo.setCurrentIndex(self.config_preset_combo.count() - 1)
+            self.config_preset_combo.blockSignals(False)
+            self._update_preset_hint_visibility()
+
     def sync_from_config(self, *, select_model_index: int | None = None) -> None:
-        """Refresh configured models list and reapply active filter when MainWindow config changes."""
+        """Refresh configured models list and sync active preset one-way from MainWindow."""
         if self._config_provider is None:
             return
 
         cfg = self._config_provider()
         models = list(cfg.inference.models)
+        applied_model_sync = False
 
         self._is_syncing_ui = True
         try:
@@ -1228,14 +1334,28 @@ class ModelTryoutWidget(ThemeSubscriberMixin, QWidget):
             if target_idx is not None and 0 <= target_idx < len(models):
                 self.config_preset_combo.setCurrentIndex(target_idx)
                 self._selected_model_index = target_idx
+                target_cfg = models[target_idx]
                 if select_model_index is not None:
-                    self._apply_model_config(models[target_idx])
+                    self._apply_model_config(target_cfg)
+                    if hasattr(self, "batch_spin"):
+                        self.batch_spin.setValue(max(1, int(target_cfg.batch_size)))
+                    applied_model_sync = True
+                elif self._model_cfg_key(target_cfg) != self._current_model_key():
+                    self._apply_model_config(target_cfg)
+                    applied_model_sync = True
             else:
                 self.config_preset_combo.setCurrentIndex(self.config_preset_combo.count() - 1)
                 self._selected_model_index = None
             self.config_preset_combo.blockSignals(False)
         finally:
             self._is_syncing_ui = False
+
+        self._update_preset_hint_visibility()
+        if applied_model_sync:
+            self._update_preset_hint_visibility()
+            self._refresh_file_list_statuses()
+            self._update_session_status_label()
+            self._sync_action_buttons()
 
         if select_model_index is None and self.filter_mode_combo.currentData() == "hyvis_config":
             self._config_refresh_timer.start()
@@ -1348,20 +1468,28 @@ class ModelTryoutWidget(ThemeSubscriberMixin, QWidget):
         data = self.config_preset_combo.itemData(idx)
         if data is None:
             self._selected_model_index = None
+            self._update_preset_hint_visibility()
             return
         cfg = self._config_provider()
         if 0 <= int(data) < len(cfg.inference.models):
             self._selected_model_index = int(data)
+            target_cfg = cfg.inference.models[int(data)]
             self._is_syncing_ui = True
             try:
-                self._apply_model_config(cfg.inference.models[int(data)])
+                self._apply_model_config(target_cfg)
+                if hasattr(self, "batch_spin"):
+                    self.batch_spin.setValue(max(1, int(target_cfg.batch_size)))
             finally:
                 self._is_syncing_ui = False
-            self._on_runtime_param_changed()
+            self._refresh_file_list_statuses()
+            self._update_session_status_label()
+            self._sync_action_buttons()
+            self._reapply_filters()
 
     def _on_model_id_changed(self, text: str) -> None:
         if self._is_syncing_ui:
             return
+        self._mark_custom_preset_if_needed()
         pref_b = self.backend_combo.currentText().strip() if self.backend_combo.isEnabled() else "auto"
         self._is_syncing_ui = True
         try:
@@ -1373,6 +1501,7 @@ class ModelTryoutWidget(ThemeSubscriberMixin, QWidget):
     def _on_backend_changed(self, _text: str) -> None:
         if self._is_syncing_ui:
             return
+        self._mark_custom_preset_if_needed()
         model_id = self.model_id_combo.currentText().strip()
         cur_var = self.variant_combo.currentData()
         self._is_syncing_ui = True
@@ -1389,6 +1518,7 @@ class ModelTryoutWidget(ThemeSubscriberMixin, QWidget):
     def _on_runtime_param_changed(self) -> None:
         if self._is_syncing_ui:
             return
+        self._mark_custom_preset_if_needed()
         self._refresh_file_list_statuses()
         self._update_session_status_label()
         self._sync_action_buttons()
@@ -1509,6 +1639,7 @@ class ModelTryoutWidget(ThemeSubscriberMixin, QWidget):
         self._update_session_status_label()
         self._sync_action_buttons()
         self._reapply_filters()
+        self.model_loaded.emit()
         self.session_changed.emit()
 
     def _on_load_error(self, err_msg: str) -> None:
@@ -1814,11 +1945,11 @@ class ModelTryoutWidget(ThemeSubscriberMixin, QWidget):
                 self._reapply_filters()
                 self._sync_action_buttons()
                 return
-            if probe.kind == "video" and ps in self._video_frame0_cache:
+            if probe.kind == "video" and (cached_f0 := self._video_frame0_cache.get(ps)) is not None:
                 self.preview_box.set_prepared_video(
                     item.path,
                     probe=probe,
-                    frame0=self._video_frame0_cache[ps],
+                    frame0=cached_f0,
                 )
                 self._sync_frame_scope_for_current_item()
                 self._update_bottom_status_label()
@@ -1845,14 +1976,17 @@ class ModelTryoutWidget(ThemeSubscriberMixin, QWidget):
         if probe.kind == "image":
             qimgs, w, h, fmt, is_anim = payload
             mips = tuple(QPixmap.fromImage(qi) for qi in qimgs)
-            self._pixmap_cache[path_str] = (mips, w, h, fmt, is_anim)
+            entry = (mips, w, h, fmt, is_anim)
+            self._pixmap_cache.put(path_str, entry, _qpixmaps_bytes(mips))
         elif probe.kind == "animated_image":
             qimgs, times_s, durations_ms = payload
             pixmaps = [QPixmap.fromImage(qi) for qi in qimgs]
-            self._anim_cache[path_str] = (pixmaps, times_s, durations_ms)
+            entry_a = (pixmaps, times_s, durations_ms)
+            self._anim_cache.put(path_str, entry_a, _qpixmaps_bytes(pixmaps))
         else:
             frame0 = QPixmap.fromImage(payload) if payload is not None else None
-            self._video_frame0_cache[path_str] = frame0
+            if frame0 is not None:
+                self._video_frame0_cache.put(path_str, frame0, _qpixmaps_bytes((frame0,)))
 
         if gen != self._preview_gen or self._is_closing:
             return
@@ -1862,14 +1996,17 @@ class ModelTryoutWidget(ThemeSubscriberMixin, QWidget):
             return
 
         if probe.kind == "image":
-            self.preview_box.load_static_mips(self._pixmap_cache[path_str][0])
+            if (entry := self._pixmap_cache.get(path_str)) is not None:
+                self.preview_box.load_static_mips(entry[0])
         elif probe.kind == "animated_image":
-            self.preview_box.set_prepared_animated(self._items[row].path, *self._anim_cache[path_str])
+            if (entry_a := self._anim_cache.get(path_str)) is not None:
+                self.preview_box.set_prepared_animated(self._items[row].path, *entry_a)
         else:
+            f0 = self._video_frame0_cache.get(path_str)
             self.preview_box.set_prepared_video(
                 self._items[row].path,
                 probe=probe,
-                frame0=self._video_frame0_cache[path_str],
+                frame0=f0,
             )
 
         self._sync_frame_scope_for_current_item()
@@ -1910,11 +2047,7 @@ class ModelTryoutWidget(ThemeSubscriberMixin, QWidget):
     # region Inference Running
 
     def _selected_batch_size(self) -> int:
-        if self._config_provider is not None and self._selected_model_index is not None:
-            cfg = self._config_provider()
-            if 0 <= self._selected_model_index < len(cfg.inference.models):
-                return max(1, int(cfg.inference.models[self._selected_model_index].batch_size))
-        return 1
+        return max(1, int(self.batch_spin.value())) if hasattr(self, "batch_spin") else 1
 
     def _ffmpeg_fallback_enabled(self) -> bool:
         if self._config_provider is not None:
@@ -2028,6 +2161,7 @@ class ModelTryoutWidget(ThemeSubscriberMixin, QWidget):
         self.config_preset_combo.setEnabled(not loading and not inferring)
         self.device_combo.setEnabled(not loading and not inferring)
         self.source_picker.setEnabled(not loading and not inferring)
+        self.batch_spin.setEnabled(not inferring)
         self.load_btn.setEnabled(not loading and not inferring and bool(self.model_id_combo.currentText().strip()))
         self.unload_btn.setEnabled(self._session is not None and not loading and not inferring)
 

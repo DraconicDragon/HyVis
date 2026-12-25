@@ -104,6 +104,7 @@ class GuiSettings(BaseModel):
 
     # Advisory / One-time notices
     tryout_hf_cache_notice_seen: bool = False
+    show_tryout_memory_notice: bool = True
 
     # Appearance
     theme: str = "system"

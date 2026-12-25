@@ -189,7 +189,7 @@ class PreferencesDialog(QDialog):
         layout.addWidget(self.appearance_card)
 
         # region Media Viewer
-        self.media_card = SectionCard("Media Viewer", parent=container)
+        self.media_card = SectionCard("Media Viewer & Tryout", parent=container)
         media_layout = QFormLayout()
         media_layout.setSpacing(8)
 
@@ -198,6 +198,13 @@ class PreferencesDialog(QDialog):
         self.scaling_combo.addItem("Nearest Neighbor (Exact Pixels)", userData=MediaScalingMode.NEAREST)
         self.scaling_combo.setToolTip("Default resampling method used when zooming or scaling images and videos in Media Viewer.")
         media_layout.addRow("Default Scaling:", self.scaling_combo)
+
+        self.tryout_mem_notice_chk = QCheckBox("Remind about lingering runtime memory when opening Model Tryout", container)
+        self.tryout_mem_notice_chk.setToolTip(
+            "Shows a once-per-session reminder when opening Model Tryout that loaded PyTorch / ONNX "
+            "libraries remain in GUI memory until HyVis Configurator is closed."
+        )
+        media_layout.addRow("", self.tryout_mem_notice_chk)
 
         self.media_card.setContentLayout(media_layout)
         layout.addWidget(self.media_card)
@@ -278,6 +285,7 @@ class PreferencesDialog(QDialog):
         # Media Viewer
         sc_idx = self.scaling_combo.findData(self.settings.media_viewer_scaling)
         self.scaling_combo.setCurrentIndex(max(sc_idx, 0))
+        self.tryout_mem_notice_chk.setChecked(self.settings.show_tryout_memory_notice)
 
         # Developer
         self.dev_discard_chk.setChecked(self.settings.dev_auto_discard_unsaved)
@@ -381,6 +389,7 @@ class PreferencesDialog(QDialog):
         self.settings.spinbox_decimals = self.decimals_spin.value()
         self.settings.spinbox_step = float(self.step_spin.value())
         self.settings.media_viewer_scaling = self.scaling_combo.currentData() or MediaScalingMode.SMOOTH
+        self.settings.show_tryout_memory_notice = self.tryout_mem_notice_chk.isChecked()
 
         self.settings.dev_auto_discard_unsaved = self.dev_discard_chk.isChecked()
 

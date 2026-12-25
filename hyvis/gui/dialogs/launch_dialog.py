@@ -218,10 +218,13 @@ class LaunchDialog(ThemeSubscriberMixin, QDialog):
         config: AppConfig,
         config_path: Path,
         parent: QWidget | None = None,
+        *,
+        has_lingering_tryout_memory: bool = False,
     ) -> None:
         super().__init__(parent=parent)
         self.cfg = config
         self.config_path = config_path
+        self._has_lingering_tryout_memory = has_lingering_tryout_memory
 
         raw_db = Path(self.cfg.database.path)
         self._db_path = raw_db if raw_db.is_absolute() else (Path.cwd() / raw_db)
@@ -251,6 +254,10 @@ class LaunchDialog(ThemeSubscriberMixin, QDialog):
             self._start_active_check()
         else:
             self._apply_manual_idle_state()
+
+    @property
+    def close_gui_after_launch(self) -> bool:
+        return bool(self.auto_close_chk.isChecked())
 
     def refresh_theme(self) -> None:
         """Automatically called by ThemeSubscriberMixin when theme changes."""
@@ -402,6 +409,28 @@ class LaunchDialog(ThemeSubscriberMixin, QDialog):
         self.client_mismatch_card.setVisible(False)
         layout.addWidget(self.client_mismatch_card)
 
+        # 0c. Lingering Model Tryout Memory Warning Card
+        if self._has_lingering_tryout_memory:
+            self.tryout_mem_card = SectionCard(
+                "⚠ Model Tryout Memory Still Allocated",
+                theme=CardTheme.WARNING_VIVID,
+                parent=container,
+            )
+            tm_layout = QVBoxLayout()
+            tm_layout.setContentsMargins(0, 0, 0, 0)
+            tm_lbl = QLabel(
+                "A model was loaded in Model Tryout during this session. PyTorch / ONNX "
+                "runtime libraries (+-500 MB RAM / VRAM, plus any still-loaded model) remain "
+                "allocated by HyVis Configurator until you close the GUI.<br><br>"
+                "If GPU memory is tight, close HyVis Configurator after launching in terminal.",
+                self.tryout_mem_card,
+            )
+            tm_lbl.setWordWrap(True)
+            tm_lbl.setStyleSheet("border: none; background: transparent;")
+            tm_layout.addWidget(tm_lbl)
+            self.tryout_mem_card.setContentLayout(tm_layout)
+            layout.addWidget(self.tryout_mem_card)
+
         # Candidate Files SectionCard
         self.files_card = SectionCard("Candidate Files", parent=container)
 
@@ -490,6 +519,14 @@ class LaunchDialog(ThemeSubscriberMixin, QDialog):
         )
         self.prompt_chk.toggled.connect(self._on_prompt_chk_toggled)
         layout.addWidget(self.prompt_chk)
+
+        self.auto_close_chk = QCheckBox("Close HyVis Configurator after launching in terminal", container)
+        self.auto_close_chk.setChecked(False)
+        self.auto_close_chk.setToolTip(
+            "Automatically closes the HyVis Configurator window once the external terminal launches "
+            "successfully, freeing all GUI memory (including any lingering Tryout runtime memory)."
+        )
+        layout.addWidget(self.auto_close_chk)
 
         # Informational Tip
         tip_label = QLabel(
