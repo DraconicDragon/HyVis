@@ -8,7 +8,7 @@ from typing import Any, Literal
 from pydantic_core import PydanticUndefined
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QDragEnterEvent, QDragLeaveEvent, QDropEvent
-from PySide6.QtWidgets import QHBoxLayout, QLineEdit, QPushButton, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QHBoxLayout, QLineEdit, QPushButton, QSizePolicy, QVBoxLayout, QWidget
 
 from hyvis.config import FieldUIMeta
 from hyvis.gui.base_widgets import SemanticLabel
@@ -71,7 +71,9 @@ class PathPickerWidget(QWidget):
 
         root.addLayout(row)
 
-        self.resolved_label = SemanticLabel("", role=TextRole.MUTED, parent=self)
+        self.resolved_label = SemanticLabel("", role=TextRole.MUTED, parent=self, word_wrap=False)
+        self.resolved_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        self.resolved_label.setMinimumWidth(0)
         self.resolved_label.setStyleSheet("font-size: 11px;")
         self.resolved_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         root.addWidget(self.resolved_label)
@@ -138,14 +140,19 @@ class PathPickerWidget(QWidget):
             else:
                 msg = "(Empty)"
             self.resolved_label.setText(msg)
+            self.resolved_label.setToolTip(msg)
             return
 
         if self._custom_resolver is not None:
-            self.resolved_label.setText(self._custom_resolver(raw))
+            msg = self._custom_resolver(raw)
+            self.resolved_label.setText(msg)
+            self.resolved_label.setToolTip(msg)
             return
 
         resolved = os.path.abspath(os.path.expanduser(raw))
-        self.resolved_label.setText(f"Resolves to: {resolved}")
+        msg = f"Resolves to: {resolved}"
+        self.resolved_label.setText(msg)
+        self.resolved_label.setToolTip(msg)
 
     def _on_line_text_changed(self, text: str) -> None:
         self.refresh_resolved_path()
