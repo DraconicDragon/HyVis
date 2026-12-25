@@ -157,6 +157,7 @@ def _av_frame_to_qimage(frame: Any, *, max_side: int = 1600, rotation: int = 0) 
         pil_img = Image.fromarray(arr, mode="RGB").rotate(rot, expand=True)
         return pil_to_qimage(pil_img)
 
+    arr = np.ascontiguousarray(arr)
     ah, aw, _ = arr.shape
     return QImage(arr.data, aw, ah, aw * 3, QImage.Format.Format_RGB888).copy()
 
