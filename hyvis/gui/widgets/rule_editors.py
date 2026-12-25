@@ -70,6 +70,7 @@ class TagSubsetCard(AutoRepolishMixin, QFrame):
         )
         self.del_btn.setToolTip("Remove this subset group")
         self.del_btn.setStyleSheet("font-weight: bold;")
+        self.del_btn.clicked.connect(self.delete_requested.emit)
         header_layout.addWidget(self.del_btn)
 
         card_layout.addLayout(header_layout)
