@@ -36,29 +36,34 @@ HyVis reads files directly from your disk using paths retrieved from Hydrus, so 
 
 - GUI
 
-<table align="center">
-  <tr>
-    <td align="center"><b>Main Page</b></td>
-    <td align="center"><b>Video &amp; Animation Page</b></td>
-    <td align="center"><b>Models Page</b></td>
-  </tr>
-  <tr>
-    <td><a href=".assets/gui_hydrus_page.png"><img src=".assets/gui_hydrus_page.png" alt="Main Page" width="100%"></a></td>
-    <td><a href=".assets/gui_video_page.png"><img src=".assets/gui_video_page.png" alt="Video &amp; Animation Page" width="100%"></a></td>
-    <td><a href=".assets/gui_models_page.png"><img src=".assets/gui_models_page.png" alt="Models Page" width="100%"></a></td>
-  </tr>
-</table>
+<p align="center"><a href=".assets/gui_hydrus_page.png"><img src=".assets/gui_hydrus_page.png" alt="Main Page" width="100%"></a></p>
 
 <table align="center">
   <tr>
-    <td align="center"><b>Output Filter + Error</b></td>
-    <td align="center"><b>Launch Dialog</b></td>
+    <td align="center"><b>Models Page</b></td>
+    <td align="center"><b>Model Tryout</b></td>
   </tr>
   <tr>
-    <td><a href=".assets/gui_filters_page.png"><img src=".assets/gui_filters_page.png" alt="Output Filter Page Including Error" width="100%"></a></td>
-    <td><a href=".assets/gui_preflight_launch_dialog.png"><img src=".assets/gui_preflight_launch_dialog.png" alt="Preflight Launch Dialog" width="100%"></a></td>
+    <td><a href=".assets/gui_models_page.png"><img src=".assets/gui_models_page.png" alt="Models Page" width="100%"></a></td>
+    <td><a href=".assets/gui_model_tryout.png"><img src=".assets/gui_model_tryout.png" alt="Model Tryout" width="100%"></a></td>
   </tr>
 </table>
+
+<details>
+  <summary>More GUI screenshots</summary>
+  <table align="center">
+    <tr>
+      <td align="center"><b>Video &amp; Animation Page</b></td>
+      <td align="center"><b>Output Filter + Error</b></td>
+      <td align="center"><b>Launch Dialog</b></td>
+    </tr>
+    <tr>
+      <td><a href=".assets/gui_video_page.png"><img src=".assets/gui_video_page.png" alt="Video &amp; Animation Page" width="100%"></a></td>
+      <td><a href=".assets/gui_filters_page.png"><img src=".assets/gui_filters_page.png" alt="Output Filter Page Including Error" width="100%"></a></td>
+      <td><a href=".assets/gui_preflight_launch_dialog.png"><img src=".assets/gui_preflight_launch_dialog.png" alt="Preflight Launch Dialog" width="100%"></a></td>
+    </tr>
+  </table>
+</details>
 
 - CLI
 
@@ -250,7 +255,7 @@ For a comprehensive list of all configuration options, see the [Configuration Gu
 
 **Available example configs:**
 
-- [`config.example.toml`](config_examples/config.example.toml) - Example config file with pretty much all available options + some comments. Reading the configuration guide over the comments is preferred though
+- [`config.example.toml`](config_examples/config.example.toml) - Example config file with nearly all available options + some comments. Reading the configuration guide over the comments is preferred though
 
 - [`tagging_example.toml`](config_examples/tagging_example.toml) - Generic example config for general tagging of files using a model with basic default settings - *likely a good starting point for most users*
 
@@ -270,11 +275,11 @@ For a comprehensive list of all configuration options, see the [Configuration Gu
 
 Nobody actually asked these but these are what I think someone might ask.
 
-Q: Hydrus executable manager compatibility?  
-A: Uhhhhhhh, needs HyVis to have a daemon or such, which it doesn't right now. I will see when exe manager is finished (I don't think using HyVis through exe manager would be even remotely efficient but that's a separate matter)
+Q: Can I try models before starting a run/outside of HyVis as like a model preview thing?  
+A: Yes, but only through the UI. You can access the model tryout window through the menu bar `Tools > Model Tryout...` or through the model's page "Tryout" button, located at the bottom of the model details card.
 
 Q: Can I delete any of the `.db` files because they got large (or whatever)?  
 A: Do NOT delete `hyvis.db` unless you are absolutely sure of what you are doing. However, you may delete `cache.db` - it just contains tag probability data so HyVis doesn't run inference again on a file it already worked on before. For example if you lowered the threshold from what you had previously and there are re-occurring files from the queries
 
-Q: Can I try models before starting a run/outside of HyVis as like a model preview thing?  
-A: No. I have an idea for a separate model "tryout" window that can be launched from the GUI's models page. There may be no CLI version, at least not at first
+Q: Hydrus executable manager compatibility?  
+A: Uhhhhhhh, needs HyVis to have a daemon or such, which it doesn't right now. I will see when exe manager is finished (I don't think using HyVis through exe manager would be even remotely efficient but that's a separate matter)

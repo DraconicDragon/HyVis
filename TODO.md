@@ -1,5 +1,17 @@
 # TODO
 
+- display warning/note on model id change if source is not empty
+
+- display better if tag got changed after filter in model tryout table
+  - we can display tag filter changes in view tags catalog too
+
+- IN model tryout flyout display how many files are present like in model details, or just show the whole table, make it reusable, might just work out?
+
+- didnt look into it, but, theres currently usages of setText() to reset the button text, but wouldnt it be possible to have like a "resetText()" function for AppButton?
+
+- media viewer in video page for previewing/trying out extraction
+- make memory estimation logic in model tryout reusable, add to vibe, if not vibe, use in cli print/logs for hyvis
+
 - Support applying model-recommended thresholds (`TagFilterRecommendation`) in Output Filter page & Model Tryout
   - Add a button/action on Output Filter page (Global & Model scope) to load/apply a model's recommended global + category thresholds from `vibe` (`session.tagger.recommendation` / `ModelDescriptor.get_consumer_setting(StandardConsumerSettingId.TAG_FILTER)`)
   - Re-add "Model Recommended" filter preview mode in `ModelTryoutWidget` once Output Filter supports it
