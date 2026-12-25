@@ -825,12 +825,12 @@ class ModelTryoutWidget(ThemeSubscriberMixin, QWidget):
         top_bar.setSpacing(8)
 
         self.drawer_toggle_btn = AppButton(
-            "☰ Model Settings ▴",
+            "☰ Model Settings ▾",
             variant=ButtonVariant.DEFAULT,
             size=ButtonSize.SM,
             parent=self.top_bar_widget,
         )
-        self.drawer_toggle_btn.setToolTip("Collapse model settings drawer")
+        self.drawer_toggle_btn.setToolTip("Expand model settings drawer")
         self.drawer_toggle_btn.clicked.connect(self._toggle_drawer)
         top_bar.addWidget(self.drawer_toggle_btn)
 
@@ -1164,7 +1164,7 @@ class ModelTryoutWidget(ThemeSubscriberMixin, QWidget):
         self.session_drawer = OverlayDrawer(
             self._body_host,
             title="Model Session",
-            expanded=True,
+            expanded=False,
             parent=self._body_host,
         )
         self.session_drawer.set_protected_widgets([self.drawer_toggle_btn, self.load_btn, self.unload_btn])
