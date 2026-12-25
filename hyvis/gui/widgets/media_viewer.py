@@ -313,9 +313,8 @@ class _PyAvPlaybackWorker(threading.Thread):
 
                         now = time.perf_counter()
                         wait_s = frame_interval - (now - last_emit_wall)
-                        if wait_s > 0.002:
-                            if self.stop_event.wait(wait_s):
-                                return
+                        if wait_s > 0.002 and self.stop_event.wait(wait_s):
+                            return
                         last_emit_wall = time.perf_counter()
 
                         if self.stop_event.is_set():
@@ -360,8 +359,7 @@ class _TimelineSlider(ThemeSubscriberMixin, QWidget):
 
     def set_range(self, duration_s: float) -> None:
         self._duration_s = max(0.0, float(duration_s))
-        if self._position_s > self._duration_s:
-            self._position_s = self._duration_s
+        self._position_s = min(self._position_s, self._duration_s)
         self.update()
 
     def set_position(self, position_s: float) -> None:
